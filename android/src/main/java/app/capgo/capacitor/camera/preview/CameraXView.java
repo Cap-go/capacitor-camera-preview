@@ -134,6 +134,8 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
     private static final long FOCUS_INDICATOR_EXIT_MS = 150;
     private static final long FOCUS_INDICATOR_MIN_VISIBLE_MS = 500;
     private static final float FOCUS_INDICATOR_START_SCALE = 1.5f;
+    // View tag marking that the entrance animation finished; until then the tag may hold a pending exit Runnable
+    private static final Object FOCUS_INDICATOR_ENTRANCE_DONE = new Object();
 
     public interface CameraXViewListener {
         void onPictureTaken(String base64, JSONObject exif);
@@ -4210,7 +4212,18 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                 .scaleY(1f)
                 .setDuration(FOCUS_INDICATOR_ENTER_MS)
                 .setInterpolator(new PathInterpolator(0.23f, 1f, 0.32f, 1f))
+                .withEndAction(() -> {
+                    // Run an exit that was requested while the entrance was still playing
+                    // (e.g. with a large system animator duration scale)
+                    Object pendingExit = thisIndicatorView.getTag();
+                    thisIndicatorView.setTag(FOCUS_INDICATOR_ENTRANCE_DONE);
+                    if (pendingExit instanceof Runnable) {
+                        ((Runnable) pendingExit).run();
+                    }
+                })
                 .start();
+        } else {
+            thisIndicatorView.setTag(FOCUS_INDICATOR_ENTRANCE_DONE);
         }
 
         // Do not schedule delayed cleanup; indicator will be removed when focus completes
@@ -4241,8 +4254,8 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                         return;
                     }
                     // Keep the indicator on screen briefly even when focus resolves instantly, then fade out fast.
-                    // The exit is requested only after the hold: calling animate().alpha() earlier would cancel
-                    // the still-running entrance alpha animation and freeze the indicator mid-fade.
+                    // The exit is requested only after both the hold and the entrance end: calling animate().alpha()
+                    // earlier would cancel the still-running entrance alpha animation and freeze the indicator mid-fade.
                     long elapsed = SystemClock.uptimeMillis() - focusIndicatorShownAtMs;
                     long delay = Math.max(0, FOCUS_INDICATOR_MIN_VISIBLE_MS - elapsed);
                     Runnable startExit = () -> {
@@ -4250,13 +4263,20 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                         if (indicator.getParent() == null || token != focusIndicatorAnimationId) {
                             return;
                         }
-                        indicator
-                            .animate()
-                            .alpha(0f)
-                            .setDuration(FOCUS_INDICATOR_EXIT_MS)
-                            .setInterpolator(new PathInterpolator(0.23f, 1f, 0.32f, 1f))
-                            .withEndAction(() -> removeFocusIndicatorView(indicator))
-                            .start();
+                        Runnable exit = () ->
+                            indicator
+                                .animate()
+                                .alpha(0f)
+                                .setDuration(FOCUS_INDICATOR_EXIT_MS)
+                                .setInterpolator(new PathInterpolator(0.23f, 1f, 0.32f, 1f))
+                                .withEndAction(() -> removeFocusIndicatorView(indicator))
+                                .start();
+                        if (indicator.getTag() == FOCUS_INDICATOR_ENTRANCE_DONE) {
+                            exit.run();
+                        } else {
+                            // Entrance still running: chain the exit after it instead of cancelling it
+                            indicator.setTag(exit);
+                        }
                     };
                     if (delay > 0) {
                         previewContainer.postDelayed(startExit, delay);
