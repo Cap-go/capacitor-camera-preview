@@ -4240,17 +4240,29 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                         removeFocusIndicatorView(indicator);
                         return;
                     }
-                    // Keep the indicator on screen briefly even when focus resolves instantly, then fade out fast
+                    // Keep the indicator on screen briefly even when focus resolves instantly, then fade out fast.
+                    // The exit is requested only after the hold: calling animate().alpha() earlier would cancel
+                    // the still-running entrance alpha animation and freeze the indicator mid-fade.
                     long elapsed = SystemClock.uptimeMillis() - focusIndicatorShownAtMs;
                     long delay = Math.max(0, FOCUS_INDICATOR_MIN_VISIBLE_MS - elapsed);
-                    indicator
-                        .animate()
-                        .alpha(0f)
-                        .setStartDelay(delay)
-                        .setDuration(FOCUS_INDICATOR_EXIT_MS)
-                        .setInterpolator(new PathInterpolator(0.23f, 1f, 0.32f, 1f))
-                        .withEndAction(() -> removeFocusIndicatorView(indicator))
-                        .start();
+                    Runnable startExit = () -> {
+                        // A newer tap replaced (and removed) this indicator, or the preview was torn down
+                        if (indicator.getParent() == null || token != focusIndicatorAnimationId) {
+                            return;
+                        }
+                        indicator
+                            .animate()
+                            .alpha(0f)
+                            .setDuration(FOCUS_INDICATOR_EXIT_MS)
+                            .setInterpolator(new PathInterpolator(0.23f, 1f, 0.32f, 1f))
+                            .withEndAction(() -> removeFocusIndicatorView(indicator))
+                            .start();
+                    };
+                    if (delay > 0) {
+                        previewContainer.postDelayed(startExit, delay);
+                    } else {
+                        startExit.run();
+                    }
                 } catch (Exception ignore) {
                     focusIndicatorView = null;
                 }
