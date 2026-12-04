@@ -3847,8 +3847,12 @@ extension CameraController: UIGestureRecognizerDelegate {
     }
 
     private func showFocusIndicator(at point: CGPoint, in view: UIView) {
-        // Remove any existing focus indicator
-        focusIndicatorView?.removeFromSuperview()
+        // Cancel any running animation on the previous indicator and remove it so a new tap retargets cleanly
+        if let previous = focusIndicatorView {
+            previous.layer.removeAllAnimations()
+            previous.removeFromSuperview()
+        }
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
 
         // Create a new focus indicator (iOS Camera style): square with mid-edge ticks
         let indicator = UIView(frame: CGRect(x: 0, y: 0, width: 80, height: 80))
@@ -3858,7 +3862,8 @@ extension CameraController: UIGestureRecognizerDelegate {
         indicator.layer.cornerRadius = 0
         indicator.backgroundColor = UIColor.clear
         indicator.alpha = 0
-        indicator.transform = CGAffineTransform(scaleX: 1.5, y: 1.5)
+        // Reduce Motion: no scale, just a fade
+        indicator.transform = reduceMotion ? .identity : CGAffineTransform(scaleX: 1.5, y: 1.5)
 
         // Add 4 tiny mid-edge ticks inside the square
         let stroke: CGFloat = 2.0
@@ -3896,27 +3901,35 @@ extension CameraController: UIGestureRecognizerDelegate {
         view.addSubview(indicator)
         focusIndicatorView = indicator
 
-        // Animate the focus indicator
-        UIView.animate(withDuration: 0.15, animations: {
-            indicator.alpha = 1.0
-            indicator.transform = CGAffineTransform.identity
-        }) { _ in
-            // Keep the indicator visible briefly
-            UIView.animate(withDuration: 0.2, delay: 0.5, options: [], animations: {
-                indicator.alpha = 0.3
-            }) { _ in
-                // Fade out and remove
-                UIView.animate(withDuration: 0.3, delay: 0.2, options: [], animations: {
-                    indicator.alpha = 0
-                    indicator.transform = CGAffineTransform(scaleX: 0.8, y: 0.8)
-                }) { _ in
-                    indicator.removeFromSuperview()
-                    if self.focusIndicatorView == indicator {
-                        self.focusIndicatorView = nil
-                    }
-                }
+        let removeIndicator: () -> Void = { [weak self] in
+            indicator.removeFromSuperview()
+            if self?.focusIndicatorView == indicator {
+                self?.focusIndicatorView = nil
             }
         }
+
+        // Entrance: short ease-out scale + fade. Exit: quick fade after a brief hold (~0.75s total).
+        UIView.animate(withDuration: reduceMotion ? 0.15 : 0.25,
+                       delay: 0,
+                       options: [.curveEaseOut, .allowUserInteraction],
+                       animations: {
+                        indicator.alpha = 1.0
+                        indicator.transform = .identity
+                       }, completion: { finished in
+                        // Interrupted (new tap, teardown): drop it without running the exit
+                        guard finished, indicator.superview != nil else {
+                            removeIndicator()
+                            return
+                        }
+                        UIView.animate(withDuration: 0.15,
+                                       delay: 0.35,
+                                       options: [.curveEaseOut, .allowUserInteraction],
+                                       animations: {
+                                        indicator.alpha = 0
+                                       }, completion: { _ in
+                                        removeIndicator()
+                                       })
+                       })
     }
 
     @objc
