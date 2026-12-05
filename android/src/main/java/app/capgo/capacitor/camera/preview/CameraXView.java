@@ -4707,6 +4707,22 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
 
     // Force aspect ratio recalculation (used during orientation changes)
     public void forceAspectRatioRecalculation(String aspectRatio, Float x, Float y, Runnable callback) {
+        forceAspectRatioRecalculation(aspectRatio, x, y, PreviewRelayout.CENTER, 0, callback);
+    }
+
+    /**
+     * Same as {@link #forceAspectRatioRecalculation(String, Float, Float, Runnable)}, with the preview
+     * centered horizontally and placed vertically by {@code verticalPositioning} ("top", "bottom" or
+     * "center"), shifted down by {@code topInsetPx} (see {@link PreviewRelayout#anchoredTop}).
+     */
+    public void forceAspectRatioRecalculation(
+        String aspectRatio,
+        Float x,
+        Float y,
+        String verticalPositioning,
+        int topInsetPx,
+        Runnable callback
+    ) {
         Log.d(TAG, "======================== FORCE ASPECT RATIO RECALCULATION ========================");
         Log.d(TAG, "Input parameters - aspectRatio: " + aspectRatio + ", x: " + x + ", y: " + y);
 
@@ -4749,8 +4765,8 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         // Update layout and rebind camera with new aspect ratio
         if (isRunning && previewContainer != null) {
             mainExecutor.execute(() -> {
-                // First update the UI layout - always pass null for x,y to force auto-centering (matching iOS)
-                updatePreviewLayoutForAspectRatio(aspectRatio);
+                // First update the UI layout: auto-centered horizontally, vertically per verticalPositioning
+                updatePreviewLayoutForAspectRatio(aspectRatio, verticalPositioning, topInsetPx);
 
                 // Then rebind the camera with new aspect ratio configuration
                 Log.d(TAG, "forceAspectRatioRecalculation: Rebinding camera with aspect ratio: " + aspectRatio);
@@ -5208,6 +5224,10 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
     }
 
     private void updatePreviewLayoutForAspectRatio(String aspectRatio) {
+        updatePreviewLayoutForAspectRatio(aspectRatio, PreviewRelayout.CENTER, 0);
+    }
+
+    private void updatePreviewLayoutForAspectRatio(String aspectRatio, String verticalPositioning, int topInsetPx) {
         if (previewContainer == null || aspectRatio == null) return;
 
         Log.d(TAG, "======================== UPDATE PREVIEW LAYOUT FOR ASPECT RATIO ========================");
@@ -5303,9 +5323,9 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                 Log.d(TAG, "Width-limited sizing: " + finalWidth + "x" + finalHeight);
             }
 
-            // Center the preview
+            // Center the preview horizontally; place it vertically per verticalPositioning
             finalX = (webViewWidth - finalWidth) / 2;
-            finalY = (webViewHeight - finalHeight) / 2;
+            finalY = PreviewRelayout.anchoredTop(verticalPositioning, webViewHeight, finalHeight, topInsetPx);
 
             Log.d(
                 TAG,

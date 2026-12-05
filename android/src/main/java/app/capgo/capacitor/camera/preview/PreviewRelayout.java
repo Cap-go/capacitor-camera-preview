@@ -1,0 +1,67 @@
+package app.capgo.capacitor.camera.preview;
+
+import java.util.Objects;
+
+/**
+ * Placement rules for relayouts of an auto-placed preview after the WebView changes size or the
+ * device rotates.
+ * <p>
+ * A WebView-only resize (fold, unfold, multi-window) keeps the vertical anchor and safe-area
+ * offset that {@code startCamera} applied. A rotation, including a 180 degree one that keeps the
+ * configuration orientation, recenters the preview as before.
+ */
+final class PreviewRelayout {
+
+    static final String CENTER = "center";
+
+    private PreviewRelayout() {}
+
+    /**
+     * Top offset of a {@code previewHeight} preview inside a {@code containerHeight} WebView,
+     * placed per {@code positioning} ("top", "bottom", anything else centers) and shifted down by
+     * {@code topInsetPx}, the safe-area inset {@code startCamera} adds for an edge-to-edge WebView
+     * with {@code includeSafeAreaInsets} (0 otherwise).
+     */
+    static int anchoredTop(String positioning, int containerHeight, int previewHeight, int topInsetPx) {
+        int free = Math.max(0, containerHeight - previewHeight);
+        int top;
+        if ("top".equals(positioning)) {
+            top = 0;
+        } else if ("bottom".equals(positioning)) {
+            top = free;
+        } else {
+            top = free / 2;
+        }
+        return top + Math.max(0, topInsetPx);
+    }
+
+    /**
+     * The vertical anchor for a relayout in {@code orientation}, given the anchor of the current
+     * layout and the orientation it was made in: kept for a resize in the same orientation,
+     * {@link #CENTER} after any rotation (90 or 180 degrees).
+     */
+    static String anchorForRelayout(String currentAnchor, String laidOutOrientation, String orientation) {
+        if (!Objects.equals(laidOutOrientation, orientation)) {
+            return CENTER;
+        }
+        return currentAnchor == null ? CENTER : currentAnchor;
+    }
+
+    /**
+     * Whether {@code startCamera} placed or sized the preview explicitly ({@code x}/{@code y} are -1
+     * and {@code width}/{@code height} 0 when omitted). A WebView resize relayouts only previews
+     * that are neither, since it recenters them at the largest aspect-ratio fit.
+     */
+    static boolean startGeometryIsExplicit(int x, int y, int width, int height) {
+        return x != -1 || y != -1 || width > 0 || height > 0;
+    }
+
+    /**
+     * Whether {@code CameraXView.setAspectRatio} relayouts the preview: it skips an unchanged ratio
+     * without coordinates, which must leave the resize state (laid-out size, anchor, explicit
+     * geometry) untouched.
+     */
+    static boolean setAspectRatioChangesLayout(String currentAspectRatio, String requestedAspectRatio, Float x, Float y) {
+        return x != null || y != null || requestedAspectRatio == null || !requestedAspectRatio.equals(currentAspectRatio);
+    }
+}

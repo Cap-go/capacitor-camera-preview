@@ -660,6 +660,27 @@ class CameraController: NSObject {
         photoOutput.maxPhotoDimensions = dimensions
     }
 
+    /// Frame of the preview layer inside a preview view with `bounds`: the full bounds in `cover`
+    /// mode (videoGravity crops) or without an aspect ratio, else the centered `contain` frame.
+    func previewLayerFrame(in bounds: CGRect) -> CGRect {
+        if requestedAspectMode == "cover" {
+            return bounds
+        }
+        if let aspectRatio = requestedAspectRatio {
+            return calculateAspectRatioFrame(for: aspectRatio, in: bounds)
+        }
+        return bounds
+    }
+
+    /// Frame of the grid overlay inside a preview view with `bounds`, matching `addGridOverlay`:
+    /// it follows the preview layer when an aspect ratio is set.
+    func gridOverlayFrame(in bounds: CGRect) -> CGRect {
+        if requestedAspectRatio != nil, let previewLayer = previewLayer {
+            return previewLayer.frame
+        }
+        return bounds
+    }
+
     func calculateAspectRatioFrame(for aspectRatio: String, in bounds: CGRect) -> CGRect {
         guard let ratio = parseAspectRatio(aspectRatio) else {
             return bounds
@@ -1000,6 +1021,15 @@ extension CameraController {
 
                         // Single configuration block for all initial setup
                         captureSession.beginConfiguration()
+                        // If setup throws (no camera, an input that cannot be added), still close the
+                        // configuration block: a session left inside it raises an uncaught
+                        // NSGenericException from stopRunning() when the failed start is cleaned up.
+                        var initialConfigurationCommitted = false
+                        defer {
+                            if !initialConfigurationCommitted {
+                                captureSession.commitConfiguration()
+                            }
+                        }
 
                         // Set aspect ratio preset and remember requested ratio
                         self.requestedAspectRatio = aspectRatio
@@ -1051,6 +1081,7 @@ extension CameraController {
                         }
 
                         captureSession.commitConfiguration()
+                        initialConfigurationCommitted = true
 
                         guard self.isPrepareTokenValid(startToken), !self.captureSessionTeardownStarted else {
                             return
@@ -1384,17 +1415,7 @@ extension CameraController {
         previewLayer.opacity = 0
 
         // Configure video gravity and frame based on aspect ratio and aspect mode
-        if requestedAspectMode == "cover" {
-            // Fill the entire view and let videoGravity crop as needed
-            previewLayer.frame = view.bounds
-        } else if let aspectRatio = requestedAspectRatio {
-            // Calculate the frame based on requested aspect ratio for contain behavior
-            let frame = calculateAspectRatioFrame(for: aspectRatio, in: view.bounds)
-            previewLayer.frame = frame
-        } else {
-            // No specific aspect ratio requested - fill the entire view
-            previewLayer.frame = view.bounds
-        }
+        previewLayer.frame = self.previewLayerFrame(in: view.bounds)
         // Set videoGravity based on aspectMode
         previewLayer.videoGravity = requestedAspectMode == "cover" ? .resizeAspectFill : .resizeAspect
         print("[CameraPreview] ⏱ Layer configuration took \(CFAbsoluteTimeGetCurrent() - configStartTime) seconds")
