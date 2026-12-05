@@ -127,4 +127,52 @@ public class PreviewRelayoutTest {
         posted.run();
         assertEquals(1, relayouts[0]);
     }
+
+    @Test
+    public void aGeometryOperationRechecksTheCameraWhenItRuns() {
+        assertTrue(PreviewRelayout.canApplyGeometry(true, true, false));
+        // A pause or stop that ran before the queued operation: it must not touch the preview.
+        assertFalse(PreviewRelayout.canApplyGeometry(true, false, false));
+        assertFalse(PreviewRelayout.canApplyGeometry(true, true, true));
+        assertFalse(PreviewRelayout.canApplyGeometry(false, false, false));
+    }
+
+    @Test
+    public void anAnchoredTopIsKeptOnlyInTheConfigurationItsRelayoutBuilt() {
+        Object anchoredConfig = new Object();
+        Object laterCenteredConfig = new Object();
+        assertEquals(0, PreviewRelayout.topForConfiguration(anchoredConfig, anchoredConfig, 0));
+        assertEquals(-1, PreviewRelayout.topForConfiguration(anchoredConfig, laterCenteredConfig, 0));
+        assertEquals(-1, PreviewRelayout.topForConfiguration(null, null, 0));
+    }
+
+    @Test
+    public void queuedGeometryOperationsDecideAgainstTheStateWhenEachRuns() {
+        // setPreviewSize, setAspectRatio(16:9, x), setAspectRatio(4:3) queued back to back on the
+        // UI thread: each reads the state the previous one left, so the last call wins.
+        final String[] ratio = { "4:3" };
+        final boolean[] explicit = { false };
+        java.util.List<Runnable> uiQueue = new java.util.ArrayList<>();
+        uiQueue.add(() -> explicit[0] = true); // setPreviewSize
+        uiQueue.add(() -> {
+            if (PreviewRelayout.setAspectRatioChangesLayout(ratio[0], "16:9", 10f, null)) {
+                explicit[0] = true;
+                ratio[0] = "16:9";
+            }
+        });
+        uiQueue.add(() -> {
+            if (PreviewRelayout.setAspectRatioChangesLayout(ratio[0], "4:3", null, null)) {
+                explicit[0] = false;
+                ratio[0] = "4:3";
+            }
+        });
+        Runnable resizeRelayout = PreviewRelayout.unlessExplicit(() -> explicit[0], () -> ratio[0] = "relaid-out");
+        for (Runnable operation : uiQueue) {
+            operation.run();
+        }
+        assertEquals("4:3", ratio[0]);
+        assertFalse(explicit[0]);
+        resizeRelayout.run();
+        assertEquals("relaid-out", ratio[0]);
+    }
 }

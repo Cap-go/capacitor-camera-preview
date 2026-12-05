@@ -53,6 +53,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -1770,8 +1771,32 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
         lastRelayoutKey = null;
     }
 
+    /**
+     * Runs a preview geometry change (setPreviewSize, setAspectRatio) as one ordered UI-thread
+     * operation. The resize relayout (handleOrientationChange) and pause/resume also run on the UI
+     * thread, and CameraXView applies the configuration and layout inline there, so each of these
+     * operations applies atomically, in order, and reads the latest geometry when it runs. It
+     * rechecks then that the camera still runs: a pause or stop queued first wins.
+     */
+    private void runGeometryOperation(PluginCall call, Consumer<CameraXView> operation) {
+        getActivity().runOnUiThread(() -> {
+            CameraXView view = cameraXView;
+            if (!PreviewRelayout.canApplyGeometry(view != null, view != null && view.isRunning(), view != null && view.isStopping())) {
+                call.reject("Camera is not running");
+                return;
+            }
+            operation.accept(view);
+        });
+    }
+
     private void handleOrientationChange() {
-        if (cameraXView == null || !cameraXView.isRunning()) return;
+        if (
+            !PreviewRelayout.canApplyGeometry(
+                cameraXView != null,
+                cameraXView != null && cameraXView.isRunning(),
+                cameraXView != null && cameraXView.isStopping()
+            )
+        ) return;
 
         // A rotation and the WebView resize it causes can both land here: record the size this
         // pass lays out for so the resize listener does not repeat it.
@@ -2496,16 +2521,12 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
         String aspectRatio = call.getString("aspectRatio", "4:3");
         Float x = call.getFloat("x");
         Float y = call.getFloat("y");
-        getActivity().runOnUiThread(() -> {
-            if (cameraXView == null) {
-                call.reject("Camera is not running");
-                return;
-            }
+        runGeometryOperation(call, (view) -> {
             // CameraXView skips an unchanged ratio without coordinates: the preview keeps its
             // layout, so the resize state (laid-out size, anchor, explicit geometry) must not change
-            // either. Decided here, in the same ordered UI-thread block as the native call, so
+            // either. Decided here, in the same ordered UI-thread operation as the native call, so
             // overlapping calls compare against the ratio the view actually holds.
-            boolean changesLayout = PreviewRelayout.setAspectRatioChangesLayout(cameraXView.getAspectRatio(), aspectRatio, x, y);
+            boolean changesLayout = PreviewRelayout.setAspectRatioChangesLayout(view.getAspectRatio(), aspectRatio, x, y);
             if (changesLayout) {
                 previewGeometryExplicit = x != null || y != null;
                 // Without x/y, setAspectRatio centers the preview, without the safe-area offset.
@@ -2520,9 +2541,9 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
                     relayoutOrientation = getDeviceOrientationString();
                 }
             }
-            cameraXView.setAspectRatio(aspectRatio, x, y, () -> {
+            view.setAspectRatio(aspectRatio, x, y, () -> {
                 // Return the actual preview bounds after layout and camera operations are complete
-                int[] bounds = cameraXView.getCurrentPreviewBounds();
+                int[] bounds = view.getCurrentPreviewBounds();
                 if (lastIncludeSafeAreaInsets) {
                     DisplayMetrics metrics = getBridge().getActivity().getResources().getDisplayMetrics();
                     float pixelRatio = metrics.density;
@@ -2678,14 +2699,9 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
         final int finalY = y;
         final int finalWidth = width;
         final int finalHeight = height;
-        // Pin the preview in the same ordered UI-thread block as the native call (like
-        // setAspectRatio), so an earlier setAspectRatio whose UI work runs later cannot clear it.
-        getActivity().runOnUiThread(() -> {
-            final CameraXView view = cameraXView;
-            if (view == null) {
-                call.reject("Camera is not running");
-                return;
-            }
+        // Pin the preview and apply the size in one ordered UI-thread operation (like
+        // setAspectRatio): an earlier or later aspect-ratio request cannot interleave with it.
+        runGeometryOperation(call, (view) -> {
             previewGeometryExplicit = true;
             view.setPreviewSize(finalX, finalY, finalWidth, finalHeight, () -> {
                 // Return the actual preview bounds after layout operations are complete

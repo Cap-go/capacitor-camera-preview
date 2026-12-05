@@ -28,6 +28,7 @@ import android.media.MediaFormat;
 import android.media.MediaScannerConnection;
 import android.os.Build;
 import android.os.Environment;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Base64;
@@ -2154,6 +2155,20 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                 return "upc_e";
             default:
                 return "unknown";
+        }
+    }
+
+    /**
+     * Runs preview geometry work (layout plus session configuration) inline when already on the
+     * main thread, so a caller's UI-thread operation applies atomically and in call order with the
+     * other geometry operations (setPreviewSize, setAspectRatio, resize relayout, pause/resume);
+     * posts it to the main thread otherwise.
+     */
+    private void runGeometryOnMainThread(Runnable work) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            work.run();
+        } else {
+            mainExecutor.execute(work);
         }
     }
 
@@ -4691,7 +4706,11 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
 
         // Update layout and rebind camera with new aspect ratio
         if (isRunning && previewContainer != null) {
-            mainExecutor.execute(() -> {
+            runGeometryOnMainThread(() -> {
+                if (!isRunning || previewContainer == null) {
+                    if (callback != null) callback.run();
+                    return;
+                }
                 // First update the UI layout - always pass null for x,y to force auto-centering (matching iOS)
                 updatePreviewLayoutForAspectRatio(aspectRatio);
 
@@ -4782,16 +4801,26 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         );
         copyMutableSessionConfigState(previousConfig, sessionConfig);
         sessionConfig.setCentered(true);
+        final CameraSessionConfiguration relayoutConfig = sessionConfig;
 
         // Update layout and rebind camera with new aspect ratio
         if (isRunning && previewContainer != null) {
-            mainExecutor.execute(() -> {
+            runGeometryOnMainThread(() -> {
+                if (!isRunning || previewContainer == null) {
+                    if (callback != null) callback.run();
+                    return;
+                }
                 // First update the UI layout: auto-centered horizontally, vertically per verticalPositioning
                 int placedTop = updatePreviewLayoutForAspectRatio(aspectRatio, verticalPositioning, topInsetPx);
                 // Keep a top/bottom (or safe-area offset) placement in the configuration that
-                // pause/resume restores, which would otherwise center the y = -1 it holds.
-                int restorableTop = PreviewRelayout.restorableTop(verticalPositioning, topInsetPx, placedTop);
-                if (restorableTop != -1 && sessionConfig != null) {
+                // pause/resume restores, which would otherwise center the y = -1 it holds. Only in
+                // the configuration this relayout built: a later call may have replaced it.
+                int restorableTop = PreviewRelayout.topForConfiguration(
+                    relayoutConfig,
+                    sessionConfig,
+                    PreviewRelayout.restorableTop(verticalPositioning, topInsetPx, placedTop)
+                );
+                if (restorableTop != -1) {
                     sessionConfig = copyWithTop(sessionConfig, restorableTop);
                 }
 
@@ -5082,8 +5111,14 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
             return;
         }
 
-        // Ensure this runs on the main UI thread
-        mainExecutor.execute(() -> {
+        // On the main thread, applied now: the size, its configuration and the caller's state change
+        // form one ordered operation that a later aspect-ratio request cannot interleave with.
+        runGeometryOnMainThread(() -> {
+            if (!isRunning || previewContainer == null) {
+                // Stopped or paused before this ran: nothing to lay out.
+                if (callback != null) callback.run();
+                return;
+            }
             ViewGroup.LayoutParams layoutParams = previewContainer.getLayoutParams();
             if (layoutParams instanceof ViewGroup.MarginLayoutParams) {
                 ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) layoutParams;

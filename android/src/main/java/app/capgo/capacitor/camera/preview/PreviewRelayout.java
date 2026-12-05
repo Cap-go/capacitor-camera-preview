@@ -62,6 +62,23 @@ final class PreviewRelayout {
     }
 
     /**
+     * Whether a geometry operation may touch the preview when it runs: the view exists and is
+     * running, and no stop (or pause) is under way. A pause or stop that ran first wins.
+     */
+    static boolean canApplyGeometry(boolean viewPresent, boolean running, boolean stopping) {
+        return viewPresent && running && !stopping;
+    }
+
+    /**
+     * {@code restorableTop} for the configuration a relayout built, or -1 when a later call has
+     * replaced it ({@code current} is not {@code built}): a stale anchored top must not leak into
+     * a newer, centered configuration.
+     */
+    static int topForConfiguration(Object built, Object current, int restorableTop) {
+        return built != null && built == current ? restorableTop : -1;
+    }
+
+    /**
      * The y (px) to keep in the restorable session configuration after a relayout placed the
      * preview at {@code placedTop}: -1 (center on resume) for a centered preview without an inset,
      * or when the layout did not run; otherwise the placed top, so pause/resume keeps the anchor.
