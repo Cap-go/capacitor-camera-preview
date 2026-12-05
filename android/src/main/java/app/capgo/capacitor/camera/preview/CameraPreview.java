@@ -2641,7 +2641,6 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
         Integer yParam = call.getInt("y");
         Integer widthParam = call.getInt("width");
         Integer heightParam = call.getInt("height");
-        previewGeometryExplicit = true;
 
         // Apply pixel ratio conversion to non-null values
         DisplayMetrics metrics = getBridge().getActivity().getResources().getDisplayMetrics();
@@ -2673,19 +2672,33 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
         int width = widthParam != null && widthParam > 0 ? (int) (widthParam * pixelRatio) : 0;
         int height = heightParam != null && heightParam > 0 ? (int) (heightParam * pixelRatio) : 0;
 
-        cameraXView.setPreviewSize(x, y, width, height, () -> {
-            // Return the actual preview bounds after layout operations are complete
-            int[] bounds = cameraXView.getCurrentPreviewBounds();
-            if (!isWebViewOffset && lastIncludeSafeAreaInsets && safeAreaTopInsetPx > 0) {
-                int safeAreaTopInsetLogical = (int) Math.ceil(safeAreaTopInsetPx / pixelRatioFinal);
-                bounds[1] = Math.max(0, bounds[1] - safeAreaTopInsetLogical);
+        final int finalX = x;
+        final int finalY = y;
+        final int finalWidth = width;
+        final int finalHeight = height;
+        // Pin the preview in the same ordered UI-thread block as the native call (like
+        // setAspectRatio), so an earlier setAspectRatio whose UI work runs later cannot clear it.
+        getActivity().runOnUiThread(() -> {
+            final CameraXView view = cameraXView;
+            if (view == null) {
+                call.reject("Camera is not running");
+                return;
             }
-            JSObject ret = new JSObject();
-            ret.put("x", bounds[0]);
-            ret.put("y", bounds[1]);
-            ret.put("width", bounds[2]);
-            ret.put("height", bounds[3]);
-            call.resolve(ret);
+            previewGeometryExplicit = true;
+            view.setPreviewSize(finalX, finalY, finalWidth, finalHeight, () -> {
+                // Return the actual preview bounds after layout operations are complete
+                int[] bounds = view.getCurrentPreviewBounds();
+                if (!isWebViewOffset && lastIncludeSafeAreaInsets && safeAreaTopInsetPx > 0) {
+                    int safeAreaTopInsetLogical = (int) Math.ceil(safeAreaTopInsetPx / pixelRatioFinal);
+                    bounds[1] = Math.max(0, bounds[1] - safeAreaTopInsetLogical);
+                }
+                JSObject ret = new JSObject();
+                ret.put("x", bounds[0]);
+                ret.put("y", bounds[1]);
+                ret.put("width", bounds[2]);
+                ret.put("height", bounds[3]);
+                call.resolve(ret);
+            });
         });
     }
 

@@ -125,3 +125,34 @@ final class WebViewSizeObserverView: UIView {
         self.onSizeChange?(size)
     }
 }
+
+/// What the preview was last laid out for, as the resize observer compares against it: the
+/// orientation class (to tell a fold or Split View resize from a 90 degree rotation) and, through
+/// the observer, the web view size.
+final class PreviewResizeBookkeeping {
+    private(set) var layoutIsPortrait: Bool?
+    weak var observer: WebViewSizeObserverView?
+
+    /// A new observer for a session laid out in `orientation`.
+    func begin(observer: WebViewSizeObserverView?, orientation: String) {
+        self.observer = observer
+        self.layoutIsPortrait = PreviewResizeLayout.isPortrait(orientation)
+    }
+
+    func end() {
+        self.observer = nil
+    }
+
+    /// A layout that kept the previous preview dimensions (a rotation notification, or a resize
+    /// deferred to a queued rotation relayout): only the orientation class changes. Recording the
+    /// web view's live size here would hide a narrowing the observer has not laid out yet.
+    func recordLayout(in orientation: String) {
+        self.layoutIsPortrait = PreviewResizeLayout.layoutClass(afterLayoutIn: orientation, previous: self.layoutIsPortrait)
+    }
+
+    /// A layout that fitted the preview to `webViewSize` (`setAspectRatio`, a rotation relayout).
+    func recordFittedLayout(in orientation: String, webViewSize: CGSize) {
+        self.recordLayout(in: orientation)
+        self.observer?.markLaidOut(webViewSize)
+    }
+}

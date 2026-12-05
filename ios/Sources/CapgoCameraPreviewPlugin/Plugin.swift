@@ -108,9 +108,9 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
     /// Follows the web view's size so the preview relayouts on fold, unfold, split view or
     /// Stage Manager resizes, which send no orientation notification.
     private var webViewSizeObserver: WebViewSizeObserverView?
-    /// Orientation class (portrait or landscape) the resize observer last saw, to tell a 90 degree
-    /// rotation from a fold or Split View resize.
-    private var resizeLayoutIsPortrait: Bool?
+    /// Orientation class and web view size the preview was last laid out for, which the resize
+    /// observer compares against to tell a 90 degree rotation from a fold or Split View resize.
+    private let resizeBookkeeping = PreviewResizeBookkeeping()
     var cameraPosition = String()
     let cameraController = CameraController()
     var posX: CGFloat?
@@ -437,21 +437,7 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
         // Only the orientation class: rotated() keeps the previous preview dimensions, so it has
         // not fit the preview to the web view's live size. Recording that size here would hide a
         // narrowing the observer has not laid out yet, and nothing else would refit the preview.
-        self.recordResizeLayout(fittedWebViewSize: nil)
-    }
-
-    /// Records the orientation class the preview was just laid out in by a path the resize
-    /// observer did not drive (rotation notification, `setAspectRatio`), and the web view size it
-    /// was fitted to when that path recomputed the preview dimensions for it, so the next fold,
-    /// Split View or keyboard change is classified and measured against this layout.
-    private func recordResizeLayout(fittedWebViewSize: CGSize?) {
-        self.resizeLayoutIsPortrait = PreviewResizeLayout.layoutClass(
-            afterLayoutIn: self.currentOrientationString(),
-            previous: self.resizeLayoutIsPortrait
-        )
-        if let fittedWebViewSize {
-            self.webViewSizeObserver?.markLaidOut(fittedWebViewSize)
-        }
+        self.resizeBookkeeping.recordLayout(in: self.currentOrientationString())
     }
 
     @objc func setAspectRatio(_ call: CAPPluginCall) {
@@ -518,7 +504,10 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
 
         self.updateCameraFrame()
         // The dimensions above were computed for this web view size.
-        self.recordResizeLayout(fittedWebViewSize: CGSize(width: webViewWidth, height: webViewHeight))
+        self.resizeBookkeeping.recordFittedLayout(
+            in: self.currentOrientationString(),
+            webViewSize: CGSize(width: webViewWidth, height: webViewHeight)
+        )
 
         return self.visiblePreviewSizeJSObject()
     }
@@ -535,13 +524,14 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
         webView.addSubview(observer)
         webView.sendSubviewToBack(observer)
         self.webViewSizeObserver = observer
-        self.resizeLayoutIsPortrait = PreviewResizeLayout.isPortrait(self.currentOrientationString())
+        self.resizeBookkeeping.begin(observer: observer, orientation: self.currentOrientationString())
     }
 
     private func removeWebViewSizeObserver() {
         self.webViewSizeObserver?.onSizeChange = nil
         self.webViewSizeObserver?.removeFromSuperview()
         self.webViewSizeObserver = nil
+        self.resizeBookkeeping.end()
     }
 
     /// Recomputes the preview frame after the web view's width changed without a rotation: a fold
@@ -561,17 +551,14 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
 
         let orientation = self.currentOrientationString()
         let action = PreviewResizeLayout.action(
-            lastLayoutIsPortrait: self.resizeLayoutIsPortrait,
+            lastLayoutIsPortrait: self.resizeBookkeeping.layoutIsPortrait,
             orientation: orientation,
             rotateWhenOrientationChanged: self.rotateWhenOrientationChanged == true
         )
         // Record the orientation class for every reported size, including one deferred to a
         // queued rotation relayout below, so the next fold or window resize is classified against
         // the orientation this size belongs to.
-        self.resizeLayoutIsPortrait = PreviewResizeLayout.layoutClass(
-            afterLayoutIn: orientation,
-            previous: self.resizeLayoutIsPortrait
-        )
+        self.resizeBookkeeping.recordLayout(in: orientation)
         if self.orientationRelayoutPending {
             return
         }
@@ -1103,6 +1090,19 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
 
     private func completeStartCamera(call: CAPPluginCall, startToken: UInt) {
         guard startToken == self.startGeneration else { return }
+        // The web view may have resized (fold, unfold, Split View) while the session was being
+        // prepared: fit auto-sized dimensions to the current screen, as start() would pick them
+        // now, before the first layout. The observer installed below takes the current size as
+        // its baseline, so it would not report that change. Explicit dimensions are kept.
+        let startDimensions = PreviewResizeLayout.dimensions(
+            width: self.width,
+            height: self.height,
+            widthIsExplicit: self.widthIsExplicit,
+            heightIsExplicit: self.heightIsExplicit,
+            screenSize: UIScreen.main.bounds.size
+        )
+        self.width = startDimensions.width
+        self.height = startDimensions.height
         // Create and configure the preview view first
         self.updateCameraFrame()
 

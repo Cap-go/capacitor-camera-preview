@@ -196,9 +196,66 @@ final class WebViewSizeObserverTests: XCTestCase {
         observer.onSizeChange = { reported.append($0) }
 
         container.frame = CGRect(origin: .zero, size: cover)
-        // (rotated() runs here and records only the orientation class.)
+        // Observer-only coverage; the bookkeeping case is tested separately.
         observer.layoutIfNeeded()
         XCTAssertEqual(reported, [cover])
+    }
+
+    func testRotationBookkeepingLeavesANarrowingNotYetLaidOutDetectable() {
+        let container = UIView(frame: CGRect(origin: .zero, size: inner))
+        let observer = WebViewSizeObserverView(frame: container.bounds)
+        container.addSubview(observer)
+        let bookkeeping = PreviewResizeBookkeeping()
+        bookkeeping.begin(observer: observer, orientation: "portrait")
+        var reported: [CGSize] = []
+        observer.onSizeChange = { reported.append($0) }
+
+        // The web view narrows, then a rotation notification runs rotated()'s bookkeeping before
+        // the observer's layout pass.
+        container.frame = CGRect(origin: .zero, size: cover)
+        bookkeeping.recordLayout(in: "portrait")
+        observer.layoutIfNeeded()
+        XCTAssertEqual(reported, [cover])
+        XCTAssertEqual(bookkeeping.layoutIsPortrait, true)
+    }
+
+    func testFittedLayoutBookkeepingRecordsTheSizeAndClass() {
+        let keyboardOpen = CGSize(width: inner.width, height: 370)
+        let container = UIView(frame: CGRect(origin: .zero, size: inner))
+        let observer = WebViewSizeObserverView(frame: container.bounds)
+        container.addSubview(observer)
+        let bookkeeping = PreviewResizeBookkeeping()
+        bookkeeping.begin(observer: observer, orientation: "portrait")
+        var reported: [CGSize] = []
+        observer.onSizeChange = { reported.append($0) }
+
+        // setAspectRatio (or a rotation relayout) fits the preview while the keyboard is open.
+        container.frame = CGRect(origin: .zero, size: keyboardOpen)
+        observer.layoutIfNeeded()
+        bookkeeping.recordFittedLayout(in: "landscape-left", webViewSize: keyboardOpen)
+        XCTAssertEqual(bookkeeping.layoutIsPortrait, false)
+
+        // The keyboard closes: relayout for the full height.
+        container.frame = CGRect(origin: .zero, size: inner)
+        observer.layoutIfNeeded()
+        XCTAssertEqual(reported, [inner])
+
+        bookkeeping.end()
+        XCTAssertNil(bookkeeping.observer)
+    }
+
+    func testAutoSizedDimensionsFollowAScreenChangeDuringStart() {
+        // start() picked the cover screen; the device unfolded before the session finished.
+        let auto = PreviewResizeLayout.dimensions(
+            width: cover.width, height: cover.height, widthIsExplicit: false, heightIsExplicit: false, screenSize: inner
+        )
+        XCTAssertEqual(auto.width, inner.width)
+        XCTAssertEqual(auto.height, inner.height)
+        let explicit = PreviewResizeLayout.dimensions(
+            width: 240, height: 320, widthIsExplicit: true, heightIsExplicit: true, screenSize: inner
+        )
+        XCTAssertEqual(explicit.width, 240)
+        XCTAssertEqual(explicit.height, 320)
     }
 
     func testObserverDoesNotTakeTouches() {
