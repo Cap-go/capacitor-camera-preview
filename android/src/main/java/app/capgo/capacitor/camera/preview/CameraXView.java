@@ -29,6 +29,7 @@ import android.media.MediaScannerConnection;
 import android.os.Build;
 import android.os.Environment;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.util.Log;
@@ -39,6 +40,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.WindowMetrics;
+import android.view.animation.PathInterpolator;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
 import androidx.annotation.NonNull;
@@ -127,6 +129,13 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
 
     private static final String TAG = "CameraPreview CameraXView";
     private static final String FOCUS_INDICATOR_TAG = "cpcp_focus_indicator";
+    // Focus indicator motion, kept in sync with the iOS implementation (CameraController.showFocusIndicator)
+    private static final long FOCUS_INDICATOR_ENTER_MS = 250;
+    private static final long FOCUS_INDICATOR_EXIT_MS = 150;
+    private static final long FOCUS_INDICATOR_MIN_VISIBLE_MS = 500;
+    private static final float FOCUS_INDICATOR_START_SCALE = 1.5f;
+    // View tag marking that the entrance animation finished; until then the tag may hold a pending exit Runnable
+    private static final Object FOCUS_INDICATOR_ENTRANCE_DONE = new Object();
 
     public interface CameraXViewListener {
         void onPictureTaken(String base64, JSONObject exif);
@@ -166,6 +175,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
     private FrameLayout previewContainer;
     private View focusIndicatorView;
     private long focusIndicatorAnimationId = 0; // Incrementing token to invalidate previous animations
+    private long focusIndicatorShownAtMs = 0;
     private CameraSelector currentCameraSelector;
     private String currentDeviceId;
     private String currentPhysicalDeviceId;
@@ -4093,10 +4103,13 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                 View child = previewContainer.getChildAt(i);
                 CharSequence desc = child.getContentDescription();
                 if (desc != null && FOCUS_INDICATOR_TAG.contentEquals(desc)) {
+                    // Cancel any running enter/exit animation so a new tap retargets cleanly
+                    child.animate().cancel();
                     previewContainer.removeViewAt(i);
                 }
             }
             if (focusIndicatorView != null) {
+                focusIndicatorView.animate().cancel();
                 ViewGroup parent = (ViewGroup) focusIndicatorView.getParent();
                 if (parent != null) parent.removeView(focusIndicatorView);
                 focusIndicatorView = null;
@@ -4166,10 +4179,11 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         final long thisAnimationId = ++focusIndicatorAnimationId;
         final View thisIndicatorView = focusIndicatorView;
 
-        // Show immediately (avoid complex animations that can race with teardown)
-        focusIndicatorView.setAlpha(1f);
-        focusIndicatorView.setScaleX(1f);
-        focusIndicatorView.setScaleY(1f);
+        // Start state for the entrance animation (static if system animations are disabled)
+        final boolean animate = areSystemAnimationsEnabled();
+        focusIndicatorView.setAlpha(animate ? 0f : 1f);
+        focusIndicatorView.setScaleX(animate ? FOCUS_INDICATOR_START_SCALE : 1f);
+        focusIndicatorView.setScaleY(animate ? FOCUS_INDICATOR_START_SCALE : 1f);
         focusIndicatorView.setVisibility(View.VISIBLE);
 
         // Ensure container doesn't intercept touch events
@@ -4187,6 +4201,30 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
 
         // Force a layout pass to ensure the view is properly positioned
         previewContainer.requestLayout();
+
+        // Short ease-out scale + fade in, matching the iOS focus box
+        focusIndicatorShownAtMs = SystemClock.uptimeMillis();
+        if (animate) {
+            thisIndicatorView
+                .animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(FOCUS_INDICATOR_ENTER_MS)
+                .setInterpolator(new PathInterpolator(0.23f, 1f, 0.32f, 1f))
+                .withEndAction(() -> {
+                    // Run an exit that was requested while the entrance was still playing
+                    // (e.g. with a large system animator duration scale)
+                    Object pendingExit = thisIndicatorView.getTag();
+                    thisIndicatorView.setTag(FOCUS_INDICATOR_ENTRANCE_DONE);
+                    if (pendingExit instanceof Runnable) {
+                        ((Runnable) pendingExit).run();
+                    }
+                })
+                .start();
+        } else {
+            thisIndicatorView.setTag(FOCUS_INDICATOR_ENTRANCE_DONE);
+        }
 
         // Do not schedule delayed cleanup; indicator will be removed when focus completes
         return thisAnimationId;
@@ -4209,18 +4247,70 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                         focusIndicatorView = null;
                         return;
                     }
-                    ViewGroup parent = (ViewGroup) focusIndicatorView.getParent();
-                    if (parent != null) {
-                        parent.removeView(focusIndicatorView);
+                    final View indicator = focusIndicatorView;
+                    focusIndicatorView = null;
+                    if (!areSystemAnimationsEnabled()) {
+                        removeFocusIndicatorView(indicator);
+                        return;
+                    }
+                    // Keep the indicator on screen briefly even when focus resolves instantly, then fade out fast.
+                    // The exit is requested only after both the hold and the entrance end: calling animate().alpha()
+                    // earlier would cancel the still-running entrance alpha animation and freeze the indicator mid-fade.
+                    long elapsed = SystemClock.uptimeMillis() - focusIndicatorShownAtMs;
+                    long delay = Math.max(0, FOCUS_INDICATOR_MIN_VISIBLE_MS - elapsed);
+                    Runnable startExit = () -> {
+                        // A newer tap replaced (and removed) this indicator, or the preview was torn down
+                        if (indicator.getParent() == null || token != focusIndicatorAnimationId) {
+                            return;
+                        }
+                        Runnable exit = () ->
+                            indicator
+                                .animate()
+                                .alpha(0f)
+                                .setDuration(FOCUS_INDICATOR_EXIT_MS)
+                                .setInterpolator(new PathInterpolator(0.23f, 1f, 0.32f, 1f))
+                                .withEndAction(() -> removeFocusIndicatorView(indicator))
+                                .start();
+                        if (indicator.getTag() == FOCUS_INDICATOR_ENTRANCE_DONE) {
+                            exit.run();
+                        } else {
+                            // Entrance still running: chain the exit after it instead of cancelling it
+                            indicator.setTag(exit);
+                        }
+                    };
+                    if (delay > 0) {
+                        previewContainer.postDelayed(startExit, delay);
+                    } else {
+                        startExit.run();
                     }
                 } catch (Exception ignore) {
-                } finally {
                     focusIndicatorView = null;
                 }
             });
         } catch (Exception ignore) {
             // Executor or Looper not available; just null out the reference
             focusIndicatorView = null;
+        }
+    }
+
+    private static void removeFocusIndicatorView(View indicator) {
+        if (indicator == null) return;
+        try {
+            ViewGroup parent = (ViewGroup) indicator.getParent();
+            if (parent != null) {
+                parent.removeView(indicator);
+            }
+        } catch (Exception ignore) {}
+    }
+
+    private boolean areSystemAnimationsEnabled() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                return android.animation.ValueAnimator.areAnimatorsEnabled();
+            }
+            return Settings.Global.getFloat(context.getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f;
+        } catch (Exception ignore) {
+            return true;
         }
     }
 
