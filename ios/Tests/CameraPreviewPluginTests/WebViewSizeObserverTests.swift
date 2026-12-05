@@ -186,6 +186,21 @@ final class WebViewSizeObserverTests: XCTestCase {
         XCTAssertNil(PreviewResizeLayout.layoutClass(afterLayoutIn: "unknown", previous: nil))
     }
 
+    func testANarrowingNotYetLaidOutIsStillReportedWhenOnlyTheClassIsRecorded() {
+        // A device orientation notification can run between the web view resize and the
+        // observer's layout pass. It records no size, so the observer still reports the narrowing.
+        let container = UIView(frame: CGRect(origin: .zero, size: inner))
+        let observer = WebViewSizeObserverView(frame: container.bounds)
+        container.addSubview(observer)
+        var reported: [CGSize] = []
+        observer.onSizeChange = { reported.append($0) }
+
+        container.frame = CGRect(origin: .zero, size: cover)
+        // (rotated() runs here and records only the orientation class.)
+        observer.layoutIfNeeded()
+        XCTAssertEqual(reported, [cover])
+    }
+
     func testObserverDoesNotTakeTouches() {
         let observer = WebViewSizeObserverView(frame: CGRect(origin: .zero, size: cover))
         XCTAssertFalse(observer.isUserInteractionEnabled)

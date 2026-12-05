@@ -48,6 +48,19 @@ final class PreviewRelayout {
     }
 
     /**
+     * The y (px) to keep in the restorable session configuration after a relayout placed the
+     * preview at {@code placedTop}: -1 (center on resume) for a centered preview without an inset,
+     * or when the layout did not run; otherwise the placed top, so pause/resume keeps the anchor.
+     */
+    static int restorableTop(String positioning, int topInsetPx, int placedTop) {
+        if (placedTop < 0) {
+            return -1;
+        }
+        boolean anchored = "top".equals(positioning) || "bottom".equals(positioning);
+        return anchored || topInsetPx > 0 ? placedTop : -1;
+    }
+
+    /**
      * Whether {@code startCamera} placed or sized the preview explicitly ({@code x}/{@code y} are -1
      * and {@code width}/{@code height} 0 when omitted). A WebView resize relayouts only previews
      * that are neither, since it recenters them at the largest aspect-ratio fit.

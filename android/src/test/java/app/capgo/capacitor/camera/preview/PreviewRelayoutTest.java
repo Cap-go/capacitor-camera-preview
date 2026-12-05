@@ -87,4 +87,27 @@ public class PreviewRelayoutTest {
         assertTrue(PreviewRelayout.startGeometryIsExplicit(0, -1, 0, 0));
         assertTrue(PreviewRelayout.startGeometryIsExplicit(-1, 40, 0, 0));
     }
+
+    @Test
+    public void pauseResumeKeepsAnAnchoredOrInsetPlacement() {
+        // A top-anchored 1200x1600 preview in a 1200x2400 WebView stays at y=0 after resume.
+        assertEquals(0, PreviewRelayout.restorableTop("top", 0, 0));
+        assertEquals(800, PreviewRelayout.restorableTop("bottom", 0, 800));
+        assertEquals(400 + STATUS_BAR, PreviewRelayout.restorableTop("center", STATUS_BAR, 400 + STATUS_BAR));
+        // Centered without an inset (and every rotation) keeps -1: resume centers, as before.
+        assertEquals(-1, PreviewRelayout.restorableTop("center", 0, 400));
+        assertEquals(-1, PreviewRelayout.restorableTop(null, 0, 400));
+        // The layout did not run.
+        assertEquals(-1, PreviewRelayout.restorableTop("top", 0, -1));
+    }
+
+    @Test
+    public void overlappingSetAspectRatioCallsDecideAgainstTheRatioTheViewHolds() {
+        // Call A (16:9 at x=10) then call B (4:3, no coordinates), each decided when its UI work
+        // runs. Decided up front, B would compare against the old 4:3 and skip clearing A's
+        // explicit geometry; decided in order, it sees A's 16:9 and is a real (centering) change.
+        assertTrue(PreviewRelayout.setAspectRatioChangesLayout("4:3", "16:9", 10f, null));
+        assertFalse(PreviewRelayout.setAspectRatioChangesLayout("4:3", "4:3", null, null));
+        assertTrue(PreviewRelayout.setAspectRatioChangesLayout("16:9", "4:3", null, null));
+    }
 }

@@ -1651,6 +1651,9 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
                 previewGeometryExplicit = PreviewRelayout.startGeometryIsExplicit(x, y, width, height);
                 relayoutVerticalAnchor = positioning;
                 relayoutAddsSafeAreaInset = !isEdgeToEdgeActive && includeSafeAreaInsets;
+                // Per session: a listener kept from a failed start must not compare against the
+                // orientation an earlier session was laid out in.
+                relayoutOrientation = getDeviceOrientationString();
 
                 CameraSessionConfiguration config = new CameraSessionConfiguration(
                     finalDeviceId,
@@ -1727,7 +1730,6 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
         WebView webView = getBridge().getWebView();
         if (webView == null || webViewResizeListener != null) return;
         webViewResizeTracker.markLaidOut(webView.getWidth(), webView.getHeight());
-        relayoutOrientation = getDeviceOrientationString();
         lastRelayoutKey = webView.getWidth() + "x" + webView.getHeight() + ":" + getDeviceOrientationString();
         webViewResizeListener = (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             // Until the camera runs, leave the size unrecorded: onCameraStarted reconciles it.
@@ -2492,18 +2494,21 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
         String aspectRatio = call.getString("aspectRatio", "4:3");
         Float x = call.getFloat("x");
         Float y = call.getFloat("y");
-        // CameraXView skips an unchanged ratio without coordinates: the preview keeps its layout,
-        // so the resize state (laid-out size, anchor, explicit geometry) must not change either.
-        final boolean changesLayout = PreviewRelayout.setAspectRatioChangesLayout(cameraXView.getAspectRatio(), aspectRatio, x, y);
-        if (changesLayout) {
-            previewGeometryExplicit = x != null || y != null;
-            // Without x/y, setAspectRatio centers the preview, without the safe-area offset.
-            relayoutVerticalAnchor = PreviewRelayout.CENTER;
-            relayoutAddsSafeAreaInset = false;
-        }
-
         getActivity().runOnUiThread(() -> {
+            if (cameraXView == null) {
+                call.reject("Camera is not running");
+                return;
+            }
+            // CameraXView skips an unchanged ratio without coordinates: the preview keeps its
+            // layout, so the resize state (laid-out size, anchor, explicit geometry) must not change
+            // either. Decided here, in the same ordered UI-thread block as the native call, so
+            // overlapping calls compare against the ratio the view actually holds.
+            boolean changesLayout = PreviewRelayout.setAspectRatioChangesLayout(cameraXView.getAspectRatio(), aspectRatio, x, y);
             if (changesLayout) {
+                previewGeometryExplicit = x != null || y != null;
+                // Without x/y, setAspectRatio centers the preview, without the safe-area offset.
+                relayoutVerticalAnchor = PreviewRelayout.CENTER;
+                relayoutAddsSafeAreaInset = false;
                 // The new layout uses the current WebView size: record it, and let the next resize
                 // relayout even if it returns to a size an earlier relayout already handled.
                 lastRelayoutKey = null;

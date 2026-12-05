@@ -434,19 +434,23 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
         if self.isInitialized {
             self.makeWebViewTransparent()
         }
-        self.recordResizeLayout()
+        // Only the orientation class: rotated() keeps the previous preview dimensions, so it has
+        // not fit the preview to the web view's live size. Recording that size here would hide a
+        // narrowing the observer has not laid out yet, and nothing else would refit the preview.
+        self.recordResizeLayout(fittedWebViewSize: nil)
     }
 
-    /// Records the web view size and orientation class the preview was just laid out for by a
-    /// path the resize observer did not drive (rotation notification, `setAspectRatio`), so the
-    /// next fold, Split View or keyboard change is classified and measured against this layout.
-    private func recordResizeLayout() {
+    /// Records the orientation class the preview was just laid out in by a path the resize
+    /// observer did not drive (rotation notification, `setAspectRatio`), and the web view size it
+    /// was fitted to when that path recomputed the preview dimensions for it, so the next fold,
+    /// Split View or keyboard change is classified and measured against this layout.
+    private func recordResizeLayout(fittedWebViewSize: CGSize?) {
         self.resizeLayoutIsPortrait = PreviewResizeLayout.layoutClass(
             afterLayoutIn: self.currentOrientationString(),
             previous: self.resizeLayoutIsPortrait
         )
-        if let webView = self.webView {
-            self.webViewSizeObserver?.markLaidOut(webView.bounds.size)
+        if let fittedWebViewSize {
+            self.webViewSizeObserver?.markLaidOut(fittedWebViewSize)
         }
     }
 
@@ -513,7 +517,8 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
         }
 
         self.updateCameraFrame()
-        self.recordResizeLayout()
+        // The dimensions above were computed for this web view size.
+        self.recordResizeLayout(fittedWebViewSize: CGSize(width: webViewWidth, height: webViewHeight))
 
         return self.visiblePreviewSizeJSObject()
     }

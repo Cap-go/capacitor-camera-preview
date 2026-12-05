@@ -2157,6 +2157,35 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         }
     }
 
+    /** A copy of {@code source} placed at {@code top} px, with every other setting kept. */
+    private CameraSessionConfiguration copyWithTop(CameraSessionConfiguration source, int top) {
+        CameraSessionConfiguration copy = new CameraSessionConfiguration(
+            source.getDeviceId(),
+            source.getPosition(),
+            source.getX(),
+            top,
+            source.getWidth(),
+            source.getHeight(),
+            source.getPaddingBottom(),
+            source.getToBack(),
+            source.getStoreToFile(),
+            source.getEnableOpacity(),
+            source.getDisableExifHeaderStripping(),
+            source.getDisableAudio(),
+            source.getZoomFactor(),
+            source.getAspectRatio(),
+            source.getAspectMode(),
+            source.getGridMode(),
+            source.getDisableFocusIndicator(),
+            source.isVideoModeEnabled(),
+            source.getVideoQuality()
+        );
+        copyMutableSessionConfigState(source, copy);
+        copy.setVideoStabilizationMode(source.getVideoStabilizationMode());
+        copy.setMirrorFrontCamera(source.isMirrorFrontCamera());
+        return copy;
+    }
+
     private void copyMutableSessionConfigState(CameraSessionConfiguration source, CameraSessionConfiguration target) {
         target.setCentered(source.isCentered());
         target.setTargetZoom(source.getTargetZoom());
@@ -4766,7 +4795,13 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         if (isRunning && previewContainer != null) {
             mainExecutor.execute(() -> {
                 // First update the UI layout: auto-centered horizontally, vertically per verticalPositioning
-                updatePreviewLayoutForAspectRatio(aspectRatio, verticalPositioning, topInsetPx);
+                int placedTop = updatePreviewLayoutForAspectRatio(aspectRatio, verticalPositioning, topInsetPx);
+                // Keep a top/bottom (or safe-area offset) placement in the configuration that
+                // pause/resume restores, which would otherwise center the y = -1 it holds.
+                int restorableTop = PreviewRelayout.restorableTop(verticalPositioning, topInsetPx, placedTop);
+                if (restorableTop != -1 && sessionConfig != null) {
+                    sessionConfig = copyWithTop(sessionConfig, restorableTop);
+                }
 
                 // Then rebind the camera with new aspect ratio configuration
                 Log.d(TAG, "forceAspectRatioRecalculation: Rebinding camera with aspect ratio: " + aspectRatio);
@@ -5227,8 +5262,9 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         updatePreviewLayoutForAspectRatio(aspectRatio, PreviewRelayout.CENTER, 0);
     }
 
-    private void updatePreviewLayoutForAspectRatio(String aspectRatio, String verticalPositioning, int topInsetPx) {
-        if (previewContainer == null || aspectRatio == null) return;
+    private int updatePreviewLayoutForAspectRatio(String aspectRatio, String verticalPositioning, int topInsetPx) {
+        if (previewContainer == null || aspectRatio == null) return -1;
+        int placedTop = -1;
 
         Log.d(TAG, "======================== UPDATE PREVIEW LAYOUT FOR ASPECT RATIO ========================");
         Log.d(TAG, "Input parameters - aspectRatio: " + aspectRatio);
@@ -5279,7 +5315,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         String[] ratios = aspectRatio.split(":");
         if (ratios.length != 2) {
             Log.e(TAG, "Invalid aspect ratio format: " + aspectRatio);
-            return;
+            return -1;
         }
 
         try {
@@ -5365,6 +5401,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                 params.topMargin = finalY;
                 previewContainer.setLayoutParams(params);
                 previewContainer.requestLayout();
+                placedTop = finalY;
 
                 Log.d(TAG, "Layout params applied successfully");
 
@@ -5389,6 +5426,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         }
 
         Log.d(TAG, "========================================================================================");
+        return placedTop;
     }
 
     private int getWebViewTopInset() {
