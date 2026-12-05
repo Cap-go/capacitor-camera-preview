@@ -1741,7 +1741,9 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
             if (!previewGeometryExplicit && webViewResizeTracker.needsRelayout(width, height)) {
                 webViewResizeTracker.markLaidOut(width, height);
                 // Recompute after this layout pass so the WebView reports its new size.
-                v.post(this::handleOrientationChange);
+                // setPreviewSize or a coordinate setAspectRatio may pin the preview before this
+                // runs: recheck then, so the relayout does not overwrite the new rectangle.
+                v.post(PreviewRelayout.unlessExplicit(() -> previewGeometryExplicit, this::handleOrientationChange));
             }
         };
         webView.addOnLayoutChangeListener(webViewResizeListener);

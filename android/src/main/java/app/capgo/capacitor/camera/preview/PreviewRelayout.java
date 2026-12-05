@@ -1,6 +1,7 @@
 package app.capgo.capacitor.camera.preview;
 
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 
 /**
  * Placement rules for relayouts of an auto-placed preview after the WebView changes size or the
@@ -45,6 +46,19 @@ final class PreviewRelayout {
             return CENTER;
         }
         return currentAnchor == null ? CENTER : currentAnchor;
+    }
+
+    /**
+     * A deferred resize relayout that runs {@code relayout} only if the preview is still not
+     * explicitly placed or sized when it executes: a setter that pins it between the resize and
+     * the posted work must win.
+     */
+    static Runnable unlessExplicit(BooleanSupplier geometryExplicit, Runnable relayout) {
+        return () -> {
+            if (!geometryExplicit.getAsBoolean()) {
+                relayout.run();
+            }
+        };
     }
 
     /**

@@ -110,4 +110,21 @@ public class PreviewRelayoutTest {
         assertFalse(PreviewRelayout.setAspectRatioChangesLayout("4:3", "4:3", null, null));
         assertTrue(PreviewRelayout.setAspectRatioChangesLayout("16:9", "4:3", null, null));
     }
+
+    @Test
+    public void aPostedResizeRelayoutRechecksExplicitGeometryWhenItRuns() {
+        boolean[] explicit = { false };
+        int[] relayouts = { 0 };
+        Runnable posted = PreviewRelayout.unlessExplicit(() -> explicit[0], () -> relayouts[0]++);
+
+        // setPreviewSize pins the preview after the resize was seen, before the posted work runs.
+        explicit[0] = true;
+        posted.run();
+        assertEquals(0, relayouts[0]);
+
+        // Still auto-placed when it runs: relayout.
+        explicit[0] = false;
+        posted.run();
+        assertEquals(1, relayouts[0]);
+    }
 }
