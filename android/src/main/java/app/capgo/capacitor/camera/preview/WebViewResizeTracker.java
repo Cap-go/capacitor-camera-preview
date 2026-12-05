@@ -20,18 +20,18 @@ final class WebViewResizeTracker {
     }
 
     /**
-     * Records a new WebView size and returns whether it differs from the last one recorded.
+     * Records a new WebView size and returns whether its width differs from the last one recorded.
+     * Height-only changes (a soft keyboard with {@code adjustResize}) are recorded but not reported;
+     * every fold, unfold, rotation and multi-window resize changes the width.
      * Empty sizes (a WebView that is not laid out yet) are ignored.
      */
     synchronized boolean update(int width, int height) {
         if (width <= 0 || height <= 0) {
             return false;
         }
-        if (width == this.width && height == this.height) {
-            return false;
-        }
+        boolean widthChanged = width != this.width;
         this.width = width;
         this.height = height;
-        return true;
+        return widthChanged;
     }
 }

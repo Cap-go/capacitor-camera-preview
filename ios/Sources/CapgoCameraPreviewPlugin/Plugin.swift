@@ -420,7 +420,7 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
         if let gridOverlay = self.cameraController.gridOverlayView {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            gridOverlay.frame = previewView.bounds
+            gridOverlay.frame = self.cameraController.gridOverlayFrame(in: previewView.bounds)
             CATransaction.commit()
         }
 
@@ -509,6 +509,7 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
         webView.addSubview(observer)
         webView.sendSubviewToBack(observer)
         self.webViewSizeObserver = observer
+        self.lastOrientation = self.currentOrientationString()
     }
 
     private func removeWebViewSizeObserver() {
@@ -517,12 +518,31 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
         self.webViewSizeObserver = nil
     }
 
-    /// Recomputes the preview frame after the web view resized: a fold or unfold, split view,
-    /// Stage Manager or rotation. Without this the preview kept the frame computed for the
-    /// screen it started on (e.g. the 466 pt wide iPhone Duo cover screen after unfolding to
-    /// the 951 pt inner screen).
+    /// Recomputes the preview frame after the web view's width changed without a rotation: a fold
+    /// or unfold, Split View or Stage Manager. Without this the preview kept the frame computed for
+    /// the screen it started on (e.g. the 466 pt wide iPhone Duo cover screen after unfolding to
+    /// the 951 pt inner screen), because only orientation notifications relaid it out.
+    ///
+    /// When the interface orientation changed too, the rotation path owns the relayout and the
+    /// single `screenResize` / `orientationChange` events: it runs now (the device orientation
+    /// notification may not fire, e.g. a fold that flips the interface orientation) and records
+    /// the orientation, so the notification that follows is a no-op. With
+    /// `rotateWhenOrientationChanged: false` a rotation still relayouts nothing, as before.
     private func webViewDidResize() {
         guard self.isInitialized, self.previewView != nil, self.posX != nil, self.posY != nil else {
+            return
+        }
+
+        if self.orientationRelayoutPending {
+            return
+        }
+        let orientation = self.currentOrientationString()
+        if orientation != self.lastOrientation {
+            if self.rotateWhenOrientationChanged == true {
+                self.handleOrientationChange()
+            } else {
+                self.lastOrientation = orientation
+            }
             return
         }
         let dimensions = PreviewResizeLayout.dimensions(
@@ -536,11 +556,9 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
         self.height = dimensions.height
 
         let previousFrame = self.previewView.frame
+        // Same interface orientation: only the frame changes, the video orientation does not.
         self.updateCameraFrame()
-        self.cameraController.updateVideoOrientation()
-        if self.isInitialized {
-            self.makeWebViewTransparent()
-        }
+        self.makeWebViewTransparent()
         guard self.previewView.frame != previousFrame else {
             return
         }
@@ -2490,14 +2508,14 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
             self.previewView.frame = frame
         }
 
-        // Update preview layer frame efficiently
+        // Update preview layer frame efficiently, keeping a centered `contain` frame
         if let previewLayer = self.cameraController.previewLayer {
-            previewLayer.frame = self.previewView.bounds
+            previewLayer.frame = self.cameraController.previewLayerFrame(in: self.previewView.bounds)
         }
 
-        // Update grid overlay frame if it exists
+        // Update grid overlay frame if it exists, aligned with the visible camera image
         if let gridOverlay = self.cameraController.gridOverlayView {
-            gridOverlay.frame = self.previewView.bounds
+            gridOverlay.frame = self.cameraController.gridOverlayFrame(in: self.previewView.bounds)
         }
 
         CATransaction.commit()
@@ -2793,6 +2811,9 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
     }
 
     private var lastOrientation: String?
+    /// Set while a rotation relayout is queued; the web view resize observer then leaves the
+    /// layout (and the `screenResize` event) to it.
+    private var orientationRelayoutPending = false
 
     @objc private func handleOrientationChange() {
         let currentOrientation = self.currentOrientationString()
@@ -2800,7 +2821,9 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
             return
         }
         lastOrientation = currentOrientation
+        self.orientationRelayoutPending = true
         DispatchQueue.main.async {
+            self.orientationRelayoutPending = false
             let result = self.rawSetAspectRatio()
             self.notifyListeners("screenResize", data: result)
             self.notifyListeners("orientationChange", data: ["orientation": self.currentOrientationString()])

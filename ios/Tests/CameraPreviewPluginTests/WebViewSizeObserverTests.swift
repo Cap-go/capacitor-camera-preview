@@ -10,6 +10,8 @@ final class WebViewSizeObserverTests: XCTestCase {
     func testSizeChangedIgnoresZeroAndSubPointChanges() {
         XCTAssertFalse(PreviewResizeLayout.sizeChanged(from: cover, to: .zero))
         XCTAssertFalse(PreviewResizeLayout.sizeChanged(from: cover, to: CGSize(width: 466.2, height: 678)))
+        // Height-only change: the Keyboard plugin resizing the web view.
+        XCTAssertFalse(PreviewResizeLayout.sizeChanged(from: cover, to: CGSize(width: 466, height: 380)))
         XCTAssertTrue(PreviewResizeLayout.sizeChanged(from: cover, to: inner))
         XCTAssertTrue(PreviewResizeLayout.sizeChanged(from: .zero, to: cover))
     }
@@ -52,6 +54,11 @@ final class WebViewSizeObserverTests: XCTestCase {
 
         // A layout pass at the same size reports nothing new.
         observer.setNeedsLayout()
+        observer.layoutIfNeeded()
+        XCTAssertEqual(reported, [inner])
+
+        // A keyboard shrinking only the height is not reported.
+        container.frame = CGRect(origin: .zero, size: CGSize(width: inner.width, height: 300))
         observer.layoutIfNeeded()
         XCTAssertEqual(reported, [inner])
 

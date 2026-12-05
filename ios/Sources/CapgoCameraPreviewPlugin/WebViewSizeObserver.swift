@@ -6,13 +6,15 @@ import UIKit
 /// (the iPhone Duo goes from a 466x678 pt cover screen to a 951x669 pt inner screen without any
 /// interface orientation change), Stage Manager and Split View all do it too.
 enum PreviewResizeLayout {
-    /// Whether a web view resize is large enough to relayout the preview.
+    /// Whether a web view resize should relayout the preview: its width changed by at least half
+    /// a point. Every fold, unfold, rotation and Split View / Stage Manager width change does that;
+    /// a height-only change (the Keyboard plugin's `native` resize mode) must not move the preview.
     /// Zero sizes (a web view that is not laid out yet) never count.
     static func sizeChanged(from oldSize: CGSize, to newSize: CGSize) -> Bool {
         guard newSize.width > 0, newSize.height > 0 else {
             return false
         }
-        return abs(oldSize.width - newSize.width) >= 0.5 || abs(oldSize.height - newSize.height) >= 0.5
+        return abs(oldSize.width - newSize.width) >= 0.5
     }
 
     /// The preview width and height to use after a resize. A dimension the caller passed
@@ -57,10 +59,13 @@ final class WebViewSizeObserverView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let size = self.bounds.size
-        guard PreviewResizeLayout.sizeChanged(from: self.lastReportedSize, to: size) else {
+        let changed = PreviewResizeLayout.sizeChanged(from: self.lastReportedSize, to: size)
+        if size.width > 0, size.height > 0 {
+            self.lastReportedSize = size
+        }
+        guard changed else {
             return
         }
-        self.lastReportedSize = size
         self.onSizeChange?(size)
     }
 }

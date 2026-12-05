@@ -18,6 +18,16 @@ public class WebViewResizeTrackerTest {
     }
 
     @Test
+    public void ignoresHeightOnlyChangesLikeAKeyboard() {
+        WebViewResizeTracker tracker = new WebViewResizeTracker();
+        tracker.reset(1080, 2424);
+
+        assertFalse(tracker.update(1080, 1500)); // keyboard shown (adjustResize)
+        assertFalse(tracker.update(1080, 2424)); // keyboard hidden
+        assertTrue(tracker.update(2076, 2152)); // unfolded
+    }
+
+    @Test
     public void ignoresEmptySizes() {
         WebViewResizeTracker tracker = new WebViewResizeTracker();
         tracker.reset(1080, 2424);
