@@ -67,6 +67,55 @@ final class WebViewSizeObserverTests: XCTestCase {
         XCTAssertEqual(reported, [inner, cover])
     }
 
+    func testOrientationClasses() {
+        XCTAssertEqual(PreviewResizeLayout.isPortrait("portrait"), true)
+        XCTAssertEqual(PreviewResizeLayout.isPortrait("portrait-upside-down"), true)
+        XCTAssertEqual(PreviewResizeLayout.isPortrait("landscape-left"), false)
+        XCTAssertEqual(PreviewResizeLayout.isPortrait("landscape-right"), false)
+        XCTAssertNil(PreviewResizeLayout.isPortrait("unknown"))
+    }
+
+    func testSameOrientationClassIsAResize() {
+        // Fold/unfold or Split View in the same orientation.
+        XCTAssertEqual(
+            PreviewResizeLayout.action(lastLayoutIsPortrait: true, orientation: "portrait", rotateWhenOrientationChanged: true),
+            .resize
+        )
+        // After an unseen 180 degree rotation into upside-down, a width change is still a resize.
+        XCTAssertEqual(
+            PreviewResizeLayout.action(lastLayoutIsPortrait: true, orientation: "portrait-upside-down", rotateWhenOrientationChanged: true),
+            .resize
+        )
+        XCTAssertEqual(
+            PreviewResizeLayout.action(lastLayoutIsPortrait: true, orientation: "portrait-upside-down", rotateWhenOrientationChanged: false),
+            .resize
+        )
+        // Unknown orientation or no previous layout: relayout for the new size.
+        XCTAssertEqual(
+            PreviewResizeLayout.action(lastLayoutIsPortrait: true, orientation: "unknown", rotateWhenOrientationChanged: false),
+            .resize
+        )
+        XCTAssertEqual(
+            PreviewResizeLayout.action(lastLayoutIsPortrait: nil, orientation: "landscape-left", rotateWhenOrientationChanged: false),
+            .resize
+        )
+    }
+
+    func testQuarterTurnFollowsTheRotationOption() {
+        XCTAssertEqual(
+            PreviewResizeLayout.action(lastLayoutIsPortrait: true, orientation: "landscape-left", rotateWhenOrientationChanged: true),
+            .rotate
+        )
+        XCTAssertEqual(
+            PreviewResizeLayout.action(lastLayoutIsPortrait: false, orientation: "portrait-upside-down", rotateWhenOrientationChanged: true),
+            .rotate
+        )
+        XCTAssertEqual(
+            PreviewResizeLayout.action(lastLayoutIsPortrait: true, orientation: "landscape-right", rotateWhenOrientationChanged: false),
+            .ignoreRotation
+        )
+    }
+
     func testObserverDoesNotTakeTouches() {
         let observer = WebViewSizeObserverView(frame: CGRect(origin: .zero, size: cover))
         XCTAssertFalse(observer.isUserInteractionEnabled)

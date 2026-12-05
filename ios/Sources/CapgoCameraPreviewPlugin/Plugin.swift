@@ -108,6 +108,9 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
     /// Follows the web view's size so the preview relayouts on fold, unfold, split view or
     /// Stage Manager resizes, which send no orientation notification.
     private var webViewSizeObserver: WebViewSizeObserverView?
+    /// Orientation class (portrait or landscape) the resize observer last saw, to tell a 90 degree
+    /// rotation from a fold or Split View resize.
+    private var resizeLayoutIsPortrait: Bool?
     var cameraPosition = String()
     let cameraController = CameraController()
     var posX: CGFloat?
@@ -173,6 +176,9 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
 
         // Now make the changes asynchronously on main thread
         DispatchQueue.main.async {
+            // A stop() that ran after this was queued restored the opaque web view and removed the
+            // preview: do not make the web view transparent again.
+            guard self.previewView != nil else { return }
             _ = CFAbsoluteTimeGetCurrent()
 
             // Define a recursive function to traverse the view hierarchy
@@ -509,7 +515,7 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
         webView.addSubview(observer)
         webView.sendSubviewToBack(observer)
         self.webViewSizeObserver = observer
-        self.lastOrientation = self.currentOrientationString()
+        self.resizeLayoutIsPortrait = PreviewResizeLayout.isPortrait(self.currentOrientationString())
     }
 
     private func removeWebViewSizeObserver() {
@@ -523,11 +529,11 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
     /// the screen it started on (e.g. the 466 pt wide iPhone Duo cover screen after unfolding to
     /// the 951 pt inner screen), because only orientation notifications relaid it out.
     ///
-    /// When the interface orientation changed too, the rotation path owns the relayout, the video
-    /// orientation and the single `screenResize` / `orientationChange` events: it runs now (the
-    /// device orientation notification may not fire, e.g. a fold that flips the interface
-    /// orientation) and records the orientation, so the notification that follows emits nothing. With
-    /// `rotateWhenOrientationChanged: false` a rotation still relayouts nothing, as before.
+    /// When the resize comes with a 90 degree rotation, the rotation path owns the relayout, the
+    /// video orientation and the single `screenResize` / `orientationChange` events: it runs now
+    /// (the device orientation notification may not fire, e.g. a fold that flips the interface
+    /// orientation) and records the orientation, so the notification that follows emits nothing.
+    /// With `rotateWhenOrientationChanged: false` a rotation still relayouts nothing, as before.
     private func webViewDidResize() {
         guard self.isInitialized, self.previewView != nil, self.posX != nil, self.posY != nil else {
             return
@@ -537,16 +543,32 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
             return
         }
         let orientation = self.currentOrientationString()
-        if orientation != self.lastOrientation {
-            if self.rotateWhenOrientationChanged == true {
-                // Run both handlers of the device orientation notification: `rotated()` updates
-                // the video connections and grid, `handleOrientationChange()` the frame and events.
-                self.rotated()
+        let action = PreviewResizeLayout.action(
+            lastLayoutIsPortrait: self.resizeLayoutIsPortrait,
+            orientation: orientation,
+            rotateWhenOrientationChanged: self.rotateWhenOrientationChanged == true
+        )
+        if let isPortrait = PreviewResizeLayout.isPortrait(orientation) {
+            self.resizeLayoutIsPortrait = isPortrait
+        }
+        switch action {
+        case .ignoreRotation:
+            return
+        case .rotate:
+            let previousFrame = self.previewView.frame
+            // `rotated()` updates the video connections, frame and grid like the notification.
+            self.rotated()
+            if orientation != "portrait-upside-down" && orientation != self.lastOrientation {
+                // Aspect-ratio relayout plus the single screenResize / orientationChange events.
                 self.handleOrientationChange()
-            } else {
-                self.lastOrientation = orientation
+            } else if self.previewView.frame != previousFrame {
+                // handleOrientationChange() ignores this orientation (upside-down) or already ran
+                // for it: still report the new frame, without an orientationChange event.
+                self.notifyListeners("screenResize", data: self.visiblePreviewSizeJSObject())
             }
             return
+        case .resize:
+            break
         }
         let dimensions = PreviewResizeLayout.dimensions(
             width: self.width,

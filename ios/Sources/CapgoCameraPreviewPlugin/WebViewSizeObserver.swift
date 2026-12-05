@@ -1,5 +1,16 @@
 import UIKit
 
+/// What a web view width change means for the preview.
+enum PreviewResizeAction: Equatable {
+    /// Same orientation class (a fold or unfold, Split View, Stage Manager, or a 180 degree
+    /// rotation): relayout the frame for the new size and emit `screenResize`.
+    case resize
+    /// A 90 degree rotation with `rotateWhenOrientationChanged`: run the rotation handlers.
+    case rotate
+    /// A 90 degree rotation with `rotateWhenOrientationChanged: false`: leave the preview as is.
+    case ignoreRotation
+}
+
 /// Preview sizing after the web view changes size.
 ///
 /// Rotation is not the only thing that resizes the web view: folding or unfolding a foldable
@@ -15,6 +26,34 @@ enum PreviewResizeLayout {
             return false
         }
         return abs(oldSize.width - newSize.width) >= 0.5
+    }
+
+    /// Whether an interface orientation string (`currentOrientationString()`) is portrait-shaped
+    /// (`portrait`, `portrait-upside-down`) or landscape-shaped; `nil` when unknown.
+    static func isPortrait(_ orientation: String) -> Bool? {
+        switch orientation {
+        case "portrait", "portrait-upside-down":
+            return true
+        case "landscape-left", "landscape-right":
+            return false
+        default:
+            return nil
+        }
+    }
+
+    /// Classifies a width change by comparing the orientation class the preview was last laid out
+    /// in with the current one. Only a portrait/landscape flip is a rotation: a 180 degree
+    /// rotation (which the resize observer may never see, as it keeps the width) cannot make a
+    /// later fold or Split View resize look like one.
+    static func action(
+        lastLayoutIsPortrait: Bool?,
+        orientation: String,
+        rotateWhenOrientationChanged: Bool
+    ) -> PreviewResizeAction {
+        guard let lastLayoutIsPortrait, let isPortrait = isPortrait(orientation), isPortrait != lastLayoutIsPortrait else {
+            return .resize
+        }
+        return rotateWhenOrientationChanged ? .rotate : .ignoreRotation
     }
 
     /// The preview width and height to use after a resize. A dimension the caller passed

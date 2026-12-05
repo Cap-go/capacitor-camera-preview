@@ -1,37 +1,35 @@
 package app.capgo.capacitor.camera.preview;
 
 /**
- * Remembers the last WebView size the preview was laid out for.
+ * Remembers the WebView size the preview was last laid out for, and decides when a new WebView
+ * size needs a relayout.
  * <p>
  * An orientation change is not the only thing that resizes the WebView: folding or unfolding a
  * foldable (for example the Pixel Fold going from its 1080x2424 px cover screen to its 2076x2152 px
  * inner screen, both portrait), multi-window and freeform resizes change it without any rotation.
- * The preview has to be recomputed for every such change, but only once per new size.
+ * A soft keyboard with {@code adjustResize} shrinks only the height, and must not move the preview.
  */
 final class WebViewResizeTracker {
 
-    private int width;
-    private int height;
+    private int laidOutWidth;
+    private int laidOutHeight;
 
-    /** Records {@code width x height} as laid out, without reporting a change. */
-    synchronized void reset(int width, int height) {
-        this.width = width;
-        this.height = height;
+    /** Records {@code width x height} as the size the preview is laid out for. */
+    synchronized void markLaidOut(int width, int height) {
+        this.laidOutWidth = width;
+        this.laidOutHeight = height;
     }
 
     /**
-     * Records a new WebView size and returns whether its width differs from the last one recorded.
-     * Height-only changes (a soft keyboard with {@code adjustResize}) are recorded but not reported;
-     * every fold, unfold, rotation and multi-window resize changes the width.
-     * Empty sizes (a WebView that is not laid out yet) are ignored.
+     * Whether a WebView of {@code width x height} needs a relayout: its width changed (fold, unfold,
+     * rotation, multi-window), or it is taller than the size the preview was laid out for (a
+     * keyboard that was open during that layout has closed). A keyboard opening, or closing back
+     * to the laid-out height, never does. Empty sizes (a WebView not laid out yet) never do.
      */
-    synchronized boolean update(int width, int height) {
+    synchronized boolean needsRelayout(int width, int height) {
         if (width <= 0 || height <= 0) {
             return false;
         }
-        boolean widthChanged = width != this.width;
-        this.width = width;
-        this.height = height;
-        return widthChanged;
+        return width != laidOutWidth || height > laidOutHeight;
     }
 }

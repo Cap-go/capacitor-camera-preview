@@ -1639,7 +1639,8 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
 
                 // Pass along whether we're centering so CameraXView knows not to add insets
                 boolean isCentered = x == -1 || y == -1;
-                previewGeometryExplicit = !isCentered;
+                // Either coordinate given explicitly pins the preview: a resize must not recenter it.
+                previewGeometryExplicit = x != -1 || y != -1;
 
                 CameraSessionConfiguration config = new CameraSessionConfiguration(
                     finalDeviceId,
@@ -1715,14 +1716,17 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
     private void registerWebViewResizeListener() {
         WebView webView = getBridge().getWebView();
         if (webView == null || webViewResizeListener != null) return;
-        webViewResizeTracker.reset(webView.getWidth(), webView.getHeight());
+        webViewResizeTracker.markLaidOut(webView.getWidth(), webView.getHeight());
         lastRelayoutKey = webView.getWidth() + "x" + webView.getHeight() + ":" + getDeviceOrientationString();
         webViewResizeListener = (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             // Until the camera runs, leave the size unrecorded: onCameraStarted reconciles it.
             if (cameraXView == null || !cameraXView.isRunning()) return;
-            // Only a width change (fold/unfold, multi-window) relayouts: a keyboard with adjustResize
-            // changes the height alone and must not move the preview.
-            if (webViewResizeTracker.update(right - left, bottom - top) && !previewGeometryExplicit) {
+            // A width change (fold/unfold, multi-window) relayouts, and so does the height growing past
+            // the laid-out size (a keyboard open during that layout closed); a keyboard opening does not.
+            int width = right - left;
+            int height = bottom - top;
+            if (!previewGeometryExplicit && webViewResizeTracker.needsRelayout(width, height)) {
+                webViewResizeTracker.markLaidOut(width, height);
                 // Recompute after this layout pass so the WebView reports its new size.
                 v.post(this::handleOrientationChange);
             }
@@ -1735,7 +1739,7 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
         WebView webView = getBridge().getWebView();
         if (webView == null || webViewResizeListener == null) return;
         webView.post(() -> {
-            if (webViewResizeTracker.update(webView.getWidth(), webView.getHeight()) && !previewGeometryExplicit) {
+            if (!previewGeometryExplicit && webViewResizeTracker.needsRelayout(webView.getWidth(), webView.getHeight())) {
                 handleOrientationChange();
             }
         });
@@ -1758,7 +1762,7 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
         // pass lays out for so the resize listener does not repeat it.
         WebView currentWebView = getBridge().getWebView();
         if (currentWebView != null) {
-            webViewResizeTracker.update(currentWebView.getWidth(), currentWebView.getHeight());
+            webViewResizeTracker.markLaidOut(currentWebView.getWidth(), currentWebView.getHeight());
             String relayoutKey = currentWebView.getWidth() + "x" + currentWebView.getHeight() + ":" + getDeviceOrientationString();
             if (relayoutKey.equals(lastRelayoutKey)) {
                 return;
@@ -2458,9 +2462,16 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
         String aspectRatio = call.getString("aspectRatio", "4:3");
         Float x = call.getFloat("x");
         Float y = call.getFloat("y");
-        previewGeometryExplicit = x != null && y != null;
+        previewGeometryExplicit = x != null || y != null;
 
         getActivity().runOnUiThread(() -> {
+            // The new layout uses the current WebView size: record it, and let the next resize
+            // relayout even if it returns to a size an earlier relayout already handled.
+            lastRelayoutKey = null;
+            WebView resizedWebView = getBridge().getWebView();
+            if (resizedWebView != null) {
+                webViewResizeTracker.markLaidOut(resizedWebView.getWidth(), resizedWebView.getHeight());
+            }
             cameraXView.setAspectRatio(aspectRatio, x, y, () -> {
                 // Return the actual preview bounds after layout and camera operations are complete
                 int[] bounds = cameraXView.getCurrentPreviewBounds();
