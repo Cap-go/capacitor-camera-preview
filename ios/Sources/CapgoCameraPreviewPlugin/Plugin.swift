@@ -539,17 +539,20 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
             return
         }
 
-        if self.orientationRelayoutPending {
-            return
-        }
         let orientation = self.currentOrientationString()
         let action = PreviewResizeLayout.action(
             lastLayoutIsPortrait: self.resizeLayoutIsPortrait,
             orientation: orientation,
             rotateWhenOrientationChanged: self.rotateWhenOrientationChanged == true
         )
+        // Record the orientation class for every reported size, including one deferred to a
+        // queued rotation relayout below, so the next fold or window resize is classified against
+        // the orientation this size belongs to.
         if let isPortrait = PreviewResizeLayout.isPortrait(orientation) {
             self.resizeLayoutIsPortrait = isPortrait
+        }
+        if self.orientationRelayoutPending {
+            return
         }
         switch action {
         case .ignoreRotation:
