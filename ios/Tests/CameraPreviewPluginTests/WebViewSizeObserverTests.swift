@@ -143,6 +143,49 @@ final class WebViewSizeObserverTests: XCTestCase {
         XCTAssertEqual(reported, [keyboardOpenInner, inner])
     }
 
+    func testObserverMeasuresAgainstALayoutItDidNotTrigger() {
+        let keyboardOpen = CGSize(width: inner.width, height: 370)
+        let container = UIView(frame: CGRect(origin: .zero, size: inner))
+        let observer = WebViewSizeObserverView(frame: container.bounds)
+        container.addSubview(observer)
+        var reported: [CGSize] = []
+        observer.onSizeChange = { reported.append($0) }
+
+        // The keyboard opens (not reported), then setAspectRatio or a rotation notification lays
+        // the preview out at the reduced height and records it.
+        container.frame = CGRect(origin: .zero, size: keyboardOpen)
+        observer.layoutIfNeeded()
+        XCTAssertEqual(reported, [])
+        observer.markLaidOut(keyboardOpen)
+
+        // The keyboard closes: the preview was laid out for the smaller height, so relayout.
+        container.frame = CGRect(origin: .zero, size: inner)
+        observer.layoutIfNeeded()
+        XCTAssertEqual(reported, [inner])
+
+        // Zero sizes are never recorded.
+        observer.markLaidOut(.zero)
+        observer.setNeedsLayout()
+        observer.layoutIfNeeded()
+        XCTAssertEqual(reported, [inner])
+    }
+
+    func testANotificationDrivenLayoutSyncsTheOrientationClass() {
+        // A square web view rotated to landscape without changing size: only the notification
+        // relayouts. Recording its class makes a later narrowing a plain resize, not a rotation
+        // that would keep the stale landscape dimensions.
+        let afterRotation = PreviewResizeLayout.layoutClass(afterLayoutIn: "landscape-left", previous: true)
+        XCTAssertEqual(afterRotation, false)
+        XCTAssertEqual(
+            PreviewResizeLayout.action(lastLayoutIsPortrait: afterRotation, orientation: "landscape-left", rotateWhenOrientationChanged: true),
+            .resize
+        )
+        // 180 degrees keeps the class; unknown keeps the previous one.
+        XCTAssertEqual(PreviewResizeLayout.layoutClass(afterLayoutIn: "portrait-upside-down", previous: true), true)
+        XCTAssertEqual(PreviewResizeLayout.layoutClass(afterLayoutIn: "unknown", previous: false), false)
+        XCTAssertNil(PreviewResizeLayout.layoutClass(afterLayoutIn: "unknown", previous: nil))
+    }
+
     func testObserverDoesNotTakeTouches() {
         let observer = WebViewSizeObserverView(frame: CGRect(origin: .zero, size: cover))
         XCTAssertFalse(observer.isUserInteractionEnabled)

@@ -1,0 +1,79 @@
+package app.capgo.capacitor.camera.preview;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+public class PreviewRelayoutTest {
+
+    // Pixel 9 Pro Fold WebView heights in px, and a 4:3 preview shorter than each.
+    private static final int COVER_H = 2424;
+    private static final int INNER_H = 2152;
+    private static final int PREVIEW_H = 1557;
+    private static final int STATUS_BAR = 118;
+
+    @Test
+    public void keepsTheVerticalAnchorAcrossAnUnfold() {
+        assertEquals(0, PreviewRelayout.anchoredTop("top", INNER_H, PREVIEW_H, 0));
+        assertEquals(INNER_H - PREVIEW_H, PreviewRelayout.anchoredTop("bottom", INNER_H, PREVIEW_H, 0));
+        assertEquals((INNER_H - PREVIEW_H) / 2, PreviewRelayout.anchoredTop("center", INNER_H, PREVIEW_H, 0));
+        assertEquals(COVER_H - 1440, PreviewRelayout.anchoredTop("bottom", COVER_H, 1440, 0));
+    }
+
+    @Test
+    public void keepsTheSafeAreaOffsetOfAnEdgeToEdgeWebView() {
+        // startCamera adds the top inset with includeSafeAreaInsets on an edge-to-edge WebView.
+        assertEquals(STATUS_BAR, PreviewRelayout.anchoredTop("top", INNER_H, PREVIEW_H, STATUS_BAR));
+        assertEquals((INNER_H - PREVIEW_H) / 2 + STATUS_BAR, PreviewRelayout.anchoredTop("center", INNER_H, PREVIEW_H, STATUS_BAR));
+        assertEquals(INNER_H - PREVIEW_H + STATUS_BAR, PreviewRelayout.anchoredTop("bottom", INNER_H, PREVIEW_H, STATUS_BAR));
+        assertEquals(0, PreviewRelayout.anchoredTop("top", INNER_H, PREVIEW_H, -5));
+    }
+
+    @Test
+    public void anchoredTopNeverGoesNegativeAndCentersUnknownValues() {
+        assertEquals(0, PreviewRelayout.anchoredTop("bottom", 1000, 1200, 0));
+        assertEquals(0, PreviewRelayout.anchoredTop("center", 1000, 1200, 0));
+        assertEquals(100, PreviewRelayout.anchoredTop(null, 1000, 800, 0));
+        assertEquals(100, PreviewRelayout.anchoredTop("middle", 1000, 800, 0));
+    }
+
+    @Test
+    public void keepsTheAnchorForAResizeInTheSameOrientation() {
+        assertEquals("top", PreviewRelayout.anchorForRelayout("top", "portrait", "portrait"));
+        assertEquals("bottom", PreviewRelayout.anchorForRelayout("bottom", "landscape-left", "landscape-left"));
+        assertEquals("center", PreviewRelayout.anchorForRelayout(null, "portrait", "portrait"));
+    }
+
+    @Test
+    public void recentersAfterQuarterAndHalfTurns() {
+        assertEquals("center", PreviewRelayout.anchorForRelayout("top", "portrait", "landscape-left"));
+        // 180 degrees: Configuration.orientation stays portrait, the orientation string does not.
+        assertEquals("center", PreviewRelayout.anchorForRelayout("top", "portrait", "portrait-upside-down"));
+        assertEquals("center", PreviewRelayout.anchorForRelayout("bottom", "landscape-left", "landscape-right"));
+        assertEquals("center", PreviewRelayout.anchorForRelayout("top", null, "portrait"));
+    }
+
+    @Test
+    public void anUnchangedAspectRatioWithoutCoordinatesIsANativeNoOp() {
+        assertFalse(PreviewRelayout.setAspectRatioChangesLayout("4:3", "4:3", null, null));
+        assertTrue(PreviewRelayout.setAspectRatioChangesLayout("4:3", "16:9", null, null));
+        assertTrue(PreviewRelayout.setAspectRatioChangesLayout("4:3", "4:3", 10f, null));
+        assertTrue(PreviewRelayout.setAspectRatioChangesLayout("4:3", "4:3", null, 10f));
+        assertTrue(PreviewRelayout.setAspectRatioChangesLayout(null, "4:3", null, null));
+    }
+
+    @Test
+    public void aSkippedSetAspectRatioKeepsTheKeyboardFreeLaidOutSize() {
+        // Keyboard open: the WebView shrank to 1500 px without a relayout. A no-op setAspectRatio
+        // must not record 1500, or closing the keyboard would relayout (and rebind) for nothing.
+        WebViewResizeTracker tracker = new WebViewResizeTracker();
+        tracker.markLaidOut(1080, COVER_H);
+        assertFalse(tracker.needsRelayout(1080, 1500));
+        if (PreviewRelayout.setAspectRatioChangesLayout("4:3", "4:3", null, null)) {
+            tracker.markLaidOut(1080, 1500);
+        }
+        assertFalse(tracker.needsRelayout(1080, COVER_H)); // keyboard closed
+    }
+}

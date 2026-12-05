@@ -43,6 +43,12 @@ enum PreviewResizeLayout {
         }
     }
 
+    /// The orientation class to record once the preview has been laid out in `orientation`; an
+    /// unknown orientation keeps the previous class.
+    static func layoutClass(afterLayoutIn orientation: String, previous: Bool?) -> Bool? {
+        return isPortrait(orientation) ?? previous
+    }
+
     /// Classifies a width change by comparing the orientation class the preview was last laid out
     /// in with the current one. Only a portrait/landscape flip is a rotation: a 180 degree
     /// rotation (which the resize observer may never see, as it keeps the width) cannot make a
@@ -97,6 +103,16 @@ final class WebViewSizeObserverView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    /// Records `size` as the laid-out size after a layout the observer did not trigger (a
+    /// rotation notification or `setAspectRatio`), so a later change is measured against it: e.g.
+    /// a layout made while the keyboard shrank the web view relayouts once the keyboard closes.
+    func markLaidOut(_ size: CGSize) {
+        guard size.width > 0, size.height > 0 else {
+            return
+        }
+        self.lastReportedSize = size
     }
 
     override func layoutSubviews() {
