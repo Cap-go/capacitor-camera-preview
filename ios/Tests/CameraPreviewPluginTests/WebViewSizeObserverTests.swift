@@ -10,8 +10,10 @@ final class WebViewSizeObserverTests: XCTestCase {
     func testSizeChangedIgnoresZeroAndSubPointChanges() {
         XCTAssertFalse(PreviewResizeLayout.sizeChanged(from: cover, to: .zero))
         XCTAssertFalse(PreviewResizeLayout.sizeChanged(from: cover, to: CGSize(width: 466.2, height: 678)))
-        // Height-only change: the Keyboard plugin resizing the web view.
+        // Height-only shrink: the Keyboard plugin resizing the web view.
         XCTAssertFalse(PreviewResizeLayout.sizeChanged(from: cover, to: CGSize(width: 466, height: 380)))
+        // Growing taller than the laid-out size: a keyboard open during that layout closed.
+        XCTAssertTrue(PreviewResizeLayout.sizeChanged(from: CGSize(width: 466, height: 380), to: cover))
         XCTAssertTrue(PreviewResizeLayout.sizeChanged(from: cover, to: inner))
         XCTAssertTrue(PreviewResizeLayout.sizeChanged(from: .zero, to: cover))
     }
@@ -114,6 +116,31 @@ final class WebViewSizeObserverTests: XCTestCase {
             PreviewResizeLayout.action(lastLayoutIsPortrait: true, orientation: "landscape-right", rotateWhenOrientationChanged: false),
             .ignoreRotation
         )
+    }
+
+    func testObserverRestoresTheHeightAfterAKeyboardConstrainedResize() {
+        let keyboardOpenCover = CGSize(width: cover.width, height: 380)
+        let keyboardOpenInner = CGSize(width: inner.width, height: 370)
+        let container = UIView(frame: CGRect(origin: .zero, size: keyboardOpenCover))
+        let observer = WebViewSizeObserverView(frame: container.bounds)
+        container.addSubview(observer)
+        var reported: [CGSize] = []
+        observer.onSizeChange = { reported.append($0) }
+
+        // Unfold (or a Split View resize) while the keyboard is open: laid out at the reduced height.
+        container.frame = CGRect(origin: .zero, size: keyboardOpenInner)
+        observer.layoutIfNeeded()
+        XCTAssertEqual(reported, [keyboardOpenInner])
+
+        // The keyboard closes: the full height comes back and must relayout the preview.
+        container.frame = CGRect(origin: .zero, size: inner)
+        observer.layoutIfNeeded()
+        XCTAssertEqual(reported, [keyboardOpenInner, inner])
+
+        // The keyboard opens again: the preview keeps its full-height layout.
+        container.frame = CGRect(origin: .zero, size: keyboardOpenInner)
+        observer.layoutIfNeeded()
+        XCTAssertEqual(reported, [keyboardOpenInner, inner])
     }
 
     func testObserverDoesNotTakeTouches() {

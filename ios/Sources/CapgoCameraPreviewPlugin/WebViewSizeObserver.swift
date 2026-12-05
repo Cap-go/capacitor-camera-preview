@@ -17,15 +17,17 @@ enum PreviewResizeAction: Equatable {
 /// (the iPhone Duo goes from a 466x678 pt cover screen to a 951x669 pt inner screen without any
 /// interface orientation change), Stage Manager and Split View all do it too.
 enum PreviewResizeLayout {
-    /// Whether a web view resize should relayout the preview: its width changed by at least half
-    /// a point. Every fold, unfold, rotation and Split View / Stage Manager width change does that;
-    /// a height-only change (the Keyboard plugin's `native` resize mode) must not move the preview.
+    /// Whether a web view of `newSize` needs a preview relayout, given the size the preview was
+    /// last laid out for: its width changed by at least half a point (fold, unfold, rotation,
+    /// Split View / Stage Manager), or it grew taller than the laid-out size (a keyboard that was
+    /// open during that layout closed, with the Keyboard plugin's `native` resize mode). A
+    /// keyboard opening, or closing back to the laid-out height, never does.
     /// Zero sizes (a web view that is not laid out yet) never count.
-    static func sizeChanged(from oldSize: CGSize, to newSize: CGSize) -> Bool {
+    static func sizeChanged(from laidOutSize: CGSize, to newSize: CGSize) -> Bool {
         guard newSize.width > 0, newSize.height > 0 else {
             return false
         }
-        return abs(oldSize.width - newSize.width) >= 0.5
+        return abs(laidOutSize.width - newSize.width) >= 0.5 || newSize.height - laidOutSize.height >= 0.5
     }
 
     /// Whether an interface orientation string (`currentOrientationString()`) is portrait-shaped
@@ -72,7 +74,9 @@ enum PreviewResizeLayout {
     }
 }
 
-/// An invisible view that tracks its superview's size and reports every change.
+/// An invisible view that tracks its superview's size and reports the changes that need a
+/// preview relayout (see `PreviewResizeLayout.sizeChanged`). It remembers the last reported size
+/// as the laid-out size, so a keyboard shrinking the height is not recorded.
 ///
 /// It is added to the web view with flexible width and height, so UIKit resizes it (and calls
 /// `layoutSubviews`) whenever the web view resizes, whatever the cause.
@@ -98,13 +102,10 @@ final class WebViewSizeObserverView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let size = self.bounds.size
-        let changed = PreviewResizeLayout.sizeChanged(from: self.lastReportedSize, to: size)
-        if size.width > 0, size.height > 0 {
-            self.lastReportedSize = size
-        }
-        guard changed else {
+        guard PreviewResizeLayout.sizeChanged(from: self.lastReportedSize, to: size) else {
             return
         }
+        self.lastReportedSize = size
         self.onSizeChange?(size)
     }
 }
