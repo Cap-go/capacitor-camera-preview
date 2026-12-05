@@ -1000,6 +1000,15 @@ extension CameraController {
 
                         // Single configuration block for all initial setup
                         captureSession.beginConfiguration()
+                        // If setup throws (no camera, an input that cannot be added), still close the
+                        // configuration block: a session left inside it raises an uncaught
+                        // NSGenericException from stopRunning() when the failed start is cleaned up.
+                        var initialConfigurationCommitted = false
+                        defer {
+                            if !initialConfigurationCommitted {
+                                captureSession.commitConfiguration()
+                            }
+                        }
 
                         // Set aspect ratio preset and remember requested ratio
                         self.requestedAspectRatio = aspectRatio
@@ -1051,6 +1060,7 @@ extension CameraController {
                         }
 
                         captureSession.commitConfiguration()
+                        initialConfigurationCommitted = true
 
                         guard self.isPrepareTokenValid(startToken), !self.captureSessionTeardownStarted else {
                             return

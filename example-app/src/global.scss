@@ -43,3 +43,21 @@ ion-modal {
     padding-top: env(safe-area-inset-top);
   }
 }
+
+// Settings page: keep the cards clear of side safe areas (a landscape notch, a punch-hole camera)
+// and readable on wide unfolded foldable screens.
+app-camera-view ion-content {
+  --padding-start: var(--ion-safe-area-left, 0px);
+  --padding-end: var(--ion-safe-area-right, 0px);
+}
+
+app-camera-view ion-content > ion-card {
+  max-width: 720px;
+  margin-inline: max(16px, calc((100% - 720px) / 2));
+}
+
+// Long results (errors, file paths) wrap instead of overflowing a narrow cover screen.
+app-camera-view pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

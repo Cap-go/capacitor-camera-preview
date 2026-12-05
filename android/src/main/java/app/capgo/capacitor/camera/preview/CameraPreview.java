@@ -123,6 +123,7 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
         toBackVisualStateActive = false;
         restoreWebViewVisualState();
         unregisterScreenLockReceiver();
+        unregisterWebViewResizeListener();
     }
 
     private CameraSessionConfiguration lastSessionConfig;
@@ -147,6 +148,9 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
     private FusedLocationProviderClient fusedLocationClient;
     private Location lastLocation;
     private OrientationEventListener orientationListener;
+    // Relayouts the preview when the WebView resizes without a rotation (fold/unfold, multi-window).
+    private View.OnLayoutChangeListener webViewResizeListener;
+    private final WebViewResizeTracker webViewResizeTracker = new WebViewResizeTracker();
     private int lastOrientation = Configuration.ORIENTATION_UNDEFINED;
     private String lastOrientationStr = "unknown";
     private boolean lastDisableAudio = true;
@@ -827,6 +831,7 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
                 orientationListener = null;
                 lastOrientation = Configuration.ORIENTATION_UNDEFINED;
             }
+            unregisterWebViewResizeListener();
 
             // Remove any rotation overlay if present
             if (rotationOverlay != null && rotationOverlay.getParent() != null) {
@@ -1696,11 +1701,41 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
                         orientationListener.enable();
                     }
                 }
+                registerWebViewResizeListener();
             });
+    }
+
+    private void registerWebViewResizeListener() {
+        WebView webView = getBridge().getWebView();
+        if (webView == null || webViewResizeListener != null) return;
+        webViewResizeTracker.reset(webView.getWidth(), webView.getHeight());
+        webViewResizeListener = (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (webViewResizeTracker.update(right - left, bottom - top)) {
+                // Recompute after this layout pass so the WebView reports its new size.
+                v.post(this::handleOrientationChange);
+            }
+        };
+        webView.addOnLayoutChangeListener(webViewResizeListener);
+    }
+
+    private void unregisterWebViewResizeListener() {
+        if (webViewResizeListener == null) return;
+        WebView webView = getBridge().getWebView();
+        if (webView != null) {
+            webView.removeOnLayoutChangeListener(webViewResizeListener);
+        }
+        webViewResizeListener = null;
     }
 
     private void handleOrientationChange() {
         if (cameraXView == null || !cameraXView.isRunning()) return;
+
+        // A rotation and the WebView resize it causes can both land here: record the size this
+        // pass lays out for so the resize listener does not repeat it.
+        WebView currentWebView = getBridge().getWebView();
+        if (currentWebView != null) {
+            webViewResizeTracker.update(currentWebView.getWidth(), currentWebView.getHeight());
+        }
 
         Log.d(TAG, "======================== ORIENTATION CHANGE DETECTED ========================");
 

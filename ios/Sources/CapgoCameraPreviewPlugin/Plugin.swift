@@ -105,6 +105,9 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
     private var isGeneratingDeviceOrientationNotifications: Bool = false
 
     var previewView: UIView!
+    /// Follows the web view's size so the preview relayouts on fold, unfold, split view or
+    /// Stage Manager resizes, which send no orientation notification.
+    private var webViewSizeObserver: WebViewSizeObserverView?
     var cameraPosition = String()
     let cameraController = CameraController()
     var posX: CGFloat?
@@ -494,6 +497,56 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
         return self.visiblePreviewSizeJSObject()
     }
 
+    private func installWebViewSizeObserver() {
+        guard let webView = self.webView else {
+            return
+        }
+        self.removeWebViewSizeObserver()
+        let observer = WebViewSizeObserverView(frame: webView.bounds)
+        observer.onSizeChange = { [weak self] _ in
+            self?.webViewDidResize()
+        }
+        webView.addSubview(observer)
+        webView.sendSubviewToBack(observer)
+        self.webViewSizeObserver = observer
+    }
+
+    private func removeWebViewSizeObserver() {
+        self.webViewSizeObserver?.onSizeChange = nil
+        self.webViewSizeObserver?.removeFromSuperview()
+        self.webViewSizeObserver = nil
+    }
+
+    /// Recomputes the preview frame after the web view resized: a fold or unfold, split view,
+    /// Stage Manager or rotation. Without this the preview kept the frame computed for the
+    /// screen it started on (e.g. the 466 pt wide iPhone Duo cover screen after unfolding to
+    /// the 951 pt inner screen).
+    private func webViewDidResize() {
+        guard self.isInitialized, self.previewView != nil, self.posX != nil, self.posY != nil else {
+            return
+        }
+        let dimensions = PreviewResizeLayout.dimensions(
+            width: self.width,
+            height: self.height,
+            widthIsExplicit: self.widthIsExplicit,
+            heightIsExplicit: self.heightIsExplicit,
+            screenSize: UIScreen.main.bounds.size
+        )
+        self.width = dimensions.width
+        self.height = dimensions.height
+
+        let previousFrame = self.previewView.frame
+        self.updateCameraFrame()
+        self.cameraController.updateVideoOrientation()
+        if self.isInitialized {
+            self.makeWebViewTransparent()
+        }
+        guard self.previewView.frame != previousFrame else {
+            return
+        }
+        self.notifyListeners("screenResize", data: self.visiblePreviewSizeJSObject())
+    }
+
     private func visiblePreviewSizeJSObject() -> JSObject {
         let rect = self.cameraController.visiblePreviewRect(in: self.previewView)
         var result = JSObject()
@@ -689,6 +742,7 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
                         previewView.removeFromSuperview()
                         self.previewView = nil
                     }
+                    self.removeWebViewSizeObserver()
 
                     // Restore webView to opaque state with original background
                     if let webView = self.webView {
@@ -927,6 +981,7 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
             previewView.removeFromSuperview()
             self.previewView = nil
         }
+        self.removeWebViewSizeObserver()
         if let webView = self.webView {
             webView.isOpaque = true
             self.restoreWebViewBackground(webView)
@@ -989,6 +1044,7 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
         if self.toBack == true {
             self.webView?.sendSubviewToBack(self.previewView)
         }
+        self.installWebViewSizeObserver()
 
         // Make webview transparent
         self.makeWebViewTransparent()
@@ -1159,6 +1215,7 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
                 previewView.removeFromSuperview()
                 self.previewView = nil
             }
+            self.removeWebViewSizeObserver()
 
             // Restore webView to opaque state with original background
             if let webView = self.webView {
