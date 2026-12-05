@@ -2181,19 +2181,11 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
             source.getVideoQuality()
         );
         copyMutableSessionConfigState(source, copy);
-        copy.setVideoStabilizationMode(source.getVideoStabilizationMode());
-        copy.setMirrorFrontCamera(source.isMirrorFrontCamera());
         return copy;
     }
 
     private void copyMutableSessionConfigState(CameraSessionConfiguration source, CameraSessionConfiguration target) {
-        target.setCentered(source.isCentered());
-        target.setTargetZoom(source.getTargetZoom());
-        target.setEnablePhysicalDeviceSelection(source.isPhysicalDeviceSelectionEnabled());
-        target.setBarcodeScannerEnabled(source.isBarcodeScannerEnabled());
-        target.copyCaptureResolutionFrom(source);
-        target.setVideoCodec(source.getVideoCodec());
-        target.setVideoBitrate(source.getVideoBitrate());
+        target.copyMutableStateFrom(source);
     }
 
     private void requestEnumeratedDeviceCacheRefresh() {
