@@ -523,10 +523,10 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
     /// the screen it started on (e.g. the 466 pt wide iPhone Duo cover screen after unfolding to
     /// the 951 pt inner screen), because only orientation notifications relaid it out.
     ///
-    /// When the interface orientation changed too, the rotation path owns the relayout and the
-    /// single `screenResize` / `orientationChange` events: it runs now (the device orientation
-    /// notification may not fire, e.g. a fold that flips the interface orientation) and records
-    /// the orientation, so the notification that follows is a no-op. With
+    /// When the interface orientation changed too, the rotation path owns the relayout, the video
+    /// orientation and the single `screenResize` / `orientationChange` events: it runs now (the
+    /// device orientation notification may not fire, e.g. a fold that flips the interface
+    /// orientation) and records the orientation, so the notification that follows emits nothing. With
     /// `rotateWhenOrientationChanged: false` a rotation still relayouts nothing, as before.
     private func webViewDidResize() {
         guard self.isInitialized, self.previewView != nil, self.posX != nil, self.posY != nil else {
@@ -539,6 +539,9 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
         let orientation = self.currentOrientationString()
         if orientation != self.lastOrientation {
             if self.rotateWhenOrientationChanged == true {
+                // Run both handlers of the device orientation notification: `rotated()` updates
+                // the video connections and grid, `handleOrientationChange()` the frame and events.
+                self.rotated()
                 self.handleOrientationChange()
             } else {
                 self.lastOrientation = orientation
