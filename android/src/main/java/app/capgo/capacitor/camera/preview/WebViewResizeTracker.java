@@ -32,4 +32,19 @@ final class WebViewResizeTracker {
         }
         return width != laidOutWidth || height > laidOutHeight;
     }
+
+    /**
+     * Top offset of a {@code previewHeight} preview inside a {@code containerHeight} WebView that
+     * keeps its vertical anchor ({@code positioning}: "top", "bottom" or "center") across a resize.
+     */
+    static int anchoredTop(String positioning, int containerHeight, int previewHeight) {
+        int free = Math.max(0, containerHeight - previewHeight);
+        if ("top".equals(positioning)) {
+            return 0;
+        }
+        if ("bottom".equals(positioning)) {
+            return free;
+        }
+        return free / 2;
+    }
 }

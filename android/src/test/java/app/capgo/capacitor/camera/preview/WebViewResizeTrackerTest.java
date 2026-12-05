@@ -1,5 +1,6 @@
 package app.capgo.capacitor.camera.preview;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -68,5 +69,22 @@ public class WebViewResizeTrackerTest {
         tracker.markLaidOut(0, 0);
 
         assertTrue(tracker.needsRelayout(COVER_W, COVER_H));
+    }
+
+    @Test
+    public void keepsTheVerticalAnchorAcrossAnUnfold() {
+        // A preview shorter than the WebView stays at its configured edge after the fold changes size.
+        assertEquals(0, WebViewResizeTracker.anchoredTop("top", INNER_H, 1557));
+        assertEquals(INNER_H - 1557, WebViewResizeTracker.anchoredTop("bottom", INNER_H, 1557));
+        assertEquals((INNER_H - 1557) / 2, WebViewResizeTracker.anchoredTop("center", INNER_H, 1557));
+        assertEquals(COVER_H - 1440, WebViewResizeTracker.anchoredTop("bottom", COVER_H, 1440));
+    }
+
+    @Test
+    public void anchoredTopNeverGoesNegativeAndCentersUnknownValues() {
+        assertEquals(0, WebViewResizeTracker.anchoredTop("bottom", 1000, 1200));
+        assertEquals(0, WebViewResizeTracker.anchoredTop("center", 1000, 1200));
+        assertEquals(100, WebViewResizeTracker.anchoredTop(null, 1000, 800));
+        assertEquals(100, WebViewResizeTracker.anchoredTop("middle", 1000, 800));
     }
 }

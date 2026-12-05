@@ -157,6 +157,11 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
     // WebView size and orientation the last relayout ran for, so a rotation reported by both the
     // orientation listener and the layout listener relayouts (and emits screenResize) once.
     private String lastRelayoutKey = null;
+    // Vertical anchor ("top", "bottom" or "center") of the current auto-placed layout, which a
+    // WebView-only resize keeps; and the configuration orientation that layout was made for, so a
+    // relayout can tell such a resize from a rotation (which recenters, as before).
+    private volatile String relayoutVerticalAnchor = "center";
+    private int relayoutConfigOrientation = Configuration.ORIENTATION_UNDEFINED;
     private int lastOrientation = Configuration.ORIENTATION_UNDEFINED;
     private String lastOrientationStr = "unknown";
     private boolean lastDisableAudio = true;
@@ -1641,6 +1646,7 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
                 boolean isCentered = x == -1 || y == -1;
                 // Either coordinate given explicitly pins the preview: a resize must not recenter it.
                 previewGeometryExplicit = x != -1 || y != -1;
+                relayoutVerticalAnchor = positioning;
 
                 CameraSessionConfiguration config = new CameraSessionConfiguration(
                     finalDeviceId,
@@ -1717,6 +1723,7 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
         WebView webView = getBridge().getWebView();
         if (webView == null || webViewResizeListener != null) return;
         webViewResizeTracker.markLaidOut(webView.getWidth(), webView.getHeight());
+        relayoutConfigOrientation = getContext().getResources().getConfiguration().orientation;
         lastRelayoutKey = webView.getWidth() + "x" + webView.getHeight() + ":" + getDeviceOrientationString();
         webViewResizeListener = (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             // Until the camera runs, leave the size unrecorded: onCameraStarted reconciles it.
@@ -1769,8 +1776,16 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
             }
             lastRelayoutKey = relayoutKey;
         }
-        // The relayout below auto-centers the preview (forceAspectRatioRecalculation).
+        // The relayout below auto-places the preview (forceAspectRatioRecalculation).
         previewGeometryExplicit = false;
+        // A WebView-only resize (fold, unfold, multi-window) keeps the vertical anchor; a rotation
+        // recenters the preview.
+        int layoutConfigOrientation = getContext().getResources().getConfiguration().orientation;
+        if (layoutConfigOrientation != relayoutConfigOrientation) {
+            relayoutVerticalAnchor = "center";
+        }
+        relayoutConfigOrientation = layoutConfigOrientation;
+        final String verticalAnchor = relayoutVerticalAnchor;
 
         Log.d(TAG, "======================== ORIENTATION CHANGE DETECTED ========================");
 
@@ -1866,7 +1881,7 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
                 Log.d(TAG, "New WebView dimensions after rotation: " + newWebViewWidth + "x" + newWebViewHeight);
 
                 // Force aspect ratio recalculation on orientation change
-                cameraXView.forceAspectRatioRecalculation(ar, null, null, () -> {
+                cameraXView.forceAspectRatioRecalculation(ar, null, null, verticalAnchor, () -> {
                     int[] bounds = cameraXView.getCurrentPreviewBounds();
                     if (lastIncludeSafeAreaInsets) {
                         int[] location = new int[2];
@@ -2463,6 +2478,8 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
         Float x = call.getFloat("x");
         Float y = call.getFloat("y");
         previewGeometryExplicit = x != null || y != null;
+        // Without x/y, setAspectRatio centers the preview.
+        relayoutVerticalAnchor = "center";
 
         getActivity().runOnUiThread(() -> {
             // The new layout uses the current WebView size: record it, and let the next resize
