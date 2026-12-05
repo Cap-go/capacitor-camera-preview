@@ -1646,8 +1646,9 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
 
                 // Pass along whether we're centering so CameraXView knows not to add insets
                 boolean isCentered = x == -1 || y == -1;
-                // Either coordinate given explicitly pins the preview: a resize must not recenter it.
-                previewGeometryExplicit = x != -1 || y != -1;
+                // Either coordinate or dimension given explicitly pins the preview: a resize must not
+                // recenter it or replace its size with the largest aspect-ratio fit.
+                previewGeometryExplicit = PreviewRelayout.startGeometryIsExplicit(x, y, width, height);
                 relayoutVerticalAnchor = positioning;
                 relayoutAddsSafeAreaInset = !isEdgeToEdgeActive && includeSafeAreaInsets;
 

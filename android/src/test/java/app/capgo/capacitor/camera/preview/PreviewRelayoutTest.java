@@ -76,4 +76,15 @@ public class PreviewRelayoutTest {
         }
         assertFalse(tracker.needsRelayout(1080, COVER_H)); // keyboard closed
     }
+
+    @Test
+    public void explicitStartSizeOrPositionPinsThePreview() {
+        assertFalse(PreviewRelayout.startGeometryIsExplicit(-1, -1, 0, 0)); // fully auto-placed
+        // start({ width: 240, height: 320 }) is centered but keeps its size across a resize.
+        assertTrue(PreviewRelayout.startGeometryIsExplicit(-1, -1, 240, 320));
+        assertTrue(PreviewRelayout.startGeometryIsExplicit(-1, -1, 240, 0));
+        assertTrue(PreviewRelayout.startGeometryIsExplicit(-1, -1, 0, 320));
+        assertTrue(PreviewRelayout.startGeometryIsExplicit(0, -1, 0, 0));
+        assertTrue(PreviewRelayout.startGeometryIsExplicit(-1, 40, 0, 0));
+    }
 }

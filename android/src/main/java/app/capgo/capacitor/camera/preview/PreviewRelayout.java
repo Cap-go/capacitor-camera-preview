@@ -48,6 +48,15 @@ final class PreviewRelayout {
     }
 
     /**
+     * Whether {@code startCamera} placed or sized the preview explicitly ({@code x}/{@code y} are -1
+     * and {@code width}/{@code height} 0 when omitted). A WebView resize relayouts only previews
+     * that are neither, since it recenters them at the largest aspect-ratio fit.
+     */
+    static boolean startGeometryIsExplicit(int x, int y, int width, int height) {
+        return x != -1 || y != -1 || width > 0 || height > 0;
+    }
+
+    /**
      * Whether {@code CameraXView.setAspectRatio} relayouts the preview: it skips an unchanged ratio
      * without coordinates, which must leave the resize state (laid-out size, anchor, explicit
      * geometry) untouched.
