@@ -30,7 +30,7 @@ We build, improve and fix our plugins with heavy use of AI, so issues usually ge
 
 ## Key features
 
-- **Foldable ready**: tested on iPhone Duo folded, unfolded and while folding. See [Foldables, tablets and split screen](#foldables-tablets-and-split-screen).
+- **Foldable ready**: re-lays out on fold and unfold. See [Foldables, tablets and split screen](#foldables-tablets-and-split-screen).
 - **Live preview**: `start()` and `stop()` with position, size, opacity and aspect ratio control.
 - **Capture**: `capture()` for full photos and `captureSample()` for quick frames from the stream.
 - **Video**: `startRecordVideo()` and `stopRecordVideo()` with quality, codec, frame rate and stabilization settings.
@@ -126,8 +126,8 @@ If it don't work in dark mode here is issue who explain how to fix it: https://g
 
 The camera preview re-lays out on fold, unfold and window resize while keeping your size, position and aspect-ratio settings.
 
-- **iPhone Duo**: tested on the folded cover screen, the unfolded inner screen, and while folding and unfolding live.
-- **Android foldables (Galaxy Z Fold, Pixel Fold), tablets and multi-window**: The plugin follows the live window size instead of a size cached at launch.
+- **iPhone Duo**: the example app was tested on the iPhone Duo simulator (iOS 27.2) through a live fold and unfold. The simulator has no camera, so the native preview relayout is covered by unit tests and still needs a check on a physical foldable.
+- **Android foldables (Galaxy Z Fold, Pixel Fold), tablets and multi-window**: the preview follows the live window size instead of a size cached at launch, and size, position and video settings survive the relayout.
 
 ## Good to know
 
