@@ -126,11 +126,11 @@ If it don't work in dark mode here is issue who explain how to fix it: https://g
 
 The camera preview re-lays out when the window width changes (fold, unfold, Split View or multi-window) while keeping your size, position and aspect-ratio settings. Some changes are left to you:
 
-- A height-only change, such as the keyboard opening, is ignored on both platforms.
+- A height decrease, such as the keyboard opening, is ignored on both platforms. A height increase past the last laid-out height, such as the keyboard closing, does re-lay out the preview.
 - On iOS with `rotateWhenOrientationChanged: false`, a fold that also changes orientation does not re-lay out the preview.
-- On Android, a preview you positioned explicitly (`setPreviewSize`, or `x`/`y` on start or `setAspectRatio`) keeps its position when the width changes; only auto-sized and centred or top/bottom anchored previews move.
+- On Android, a preview with explicit geometry keeps its size and position when the width changes: one placed with `setPreviewSize`, one started with `x`, `y`, `width` or `height`, or one after `setAspectRatio` was called with `x` or `y` (Android ignores those coordinates and centres the preview, but then stops following resizes). Only auto-sized previews that are centred or anchored to the top or bottom move.
 
-In those cases, call `setPreviewSize` or `setAspectRatio` with the new geometry yourself.
+In those cases, call `setPreviewSize` with the new `x`, `y`, `width` and `height` yourself. `setAspectRatio` is not a substitute: it ignores `x` and `y` and recentres the preview on both platforms, and on Android it does nothing when the ratio is unchanged and no coordinates are passed.
 
 - **iPhone Duo**: the example app was tested on the iPhone Duo simulator (iOS 27.2) through a live fold and unfold. The simulator has no camera, so the native preview relayout is covered by unit tests and still needs a check on a physical foldable.
 - **Android foldables (Galaxy Z Fold, Pixel Fold), tablets and multi-window**: auto-sized and anchored previews follow the live window width instead of a size cached at launch, and size, position and video settings survive the relayout.
