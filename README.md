@@ -126,11 +126,11 @@ If it don't work in dark mode here is issue who explain how to fix it: https://g
 
 The camera preview re-lays out when the window width changes (fold, unfold, Split View or multi-window) while keeping your size, position and aspect-ratio settings. Some changes are left to you:
 
-- A height decrease, such as the keyboard opening, is ignored on both platforms. A height increase past the last laid-out height, such as the keyboard closing, does re-lay out the preview.
+- A height-only decrease, such as the keyboard opening, does not re-lay out the preview on either platform (a change that also alters the width still does). A height increase past the last laid-out height, such as the keyboard closing, re-lays out auto-sized previews; on Android a preview with explicit geometry (below) stays as it is.
 - On iOS with `rotateWhenOrientationChanged: false`, a fold that also changes orientation does not re-lay out the preview.
 - On Android, a preview with explicit geometry keeps its size and position when the width changes: one placed with `setPreviewSize`, one started with `x`, `y`, `width` or `height`, or one after `setAspectRatio` was called with `x` or `y` (Android ignores those coordinates and centres the preview, but then stops following resizes). Only auto-sized previews that are centred or anchored to the top or bottom move.
 
-In those cases, call `setPreviewSize` with the new `x`, `y`, `width` and `height` yourself. `setAspectRatio` is not a substitute: it ignores `x` and `y` and recentres the preview on both platforms, and on Android it does nothing when the ratio is unchanged and no coordinates are passed.
+In those cases, call `setPreviewSize` with the new `x`, `y`, `width` and `height` yourself. The preview still keeps a camera aspect ratio, so the result may not be your exact rectangle: on iOS the rectangle is fitted to the active ratio (a 300×200 request in portrait 16:9 becomes 112.5×200), and on Android the requested size can select a different capture ratio and rebind the camera (300×200 switches a 16:9 session to 4:3). `setAspectRatio` is not a substitute: it ignores `x` and `y` and recentres the preview on both platforms, and on Android it does nothing when the ratio is unchanged and no coordinates are passed.
 
 - **iPhone Duo**: the example app was tested on the iPhone Duo simulator (iOS 27.2) through a live fold and unfold. The simulator has no camera, so the native preview relayout is covered by unit tests and still needs a check on a physical foldable.
 - **Android foldables (Galaxy Z Fold, Pixel Fold), tablets and multi-window**: auto-sized and anchored previews follow the live window width instead of a size cached at launch, and size, position and video settings survive the relayout.
