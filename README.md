@@ -30,6 +30,7 @@ We build, improve and fix our plugins with heavy use of AI, so issues usually ge
 
 ## Key features
 
+- **Foldable ready**: tested on iPhone Duo folded, unfolded and while folding. See [Foldables, tablets and split screen](#foldables-tablets-and-split-screen).
 - **Live preview**: `start()` and `stop()` with position, size, opacity and aspect ratio control.
 - **Capture**: `capture()` for full photos and `captureSample()` for quick frames from the stream.
 - **Video**: `startRecordVideo()` and `stopRecordVideo()` with quality, codec, frame rate and stabilization settings.
@@ -120,6 +121,13 @@ If it don't work in dark mode here is issue who explain how to fix it: https://g
   <li>Set the focus mode, zoom, color effects, exposure mode, white balance mode and exposure compensation</li>
   <li>Tap to focus</li>
 </ul> -->
+
+## Foldables, tablets and split screen
+
+The camera preview re-lays out on fold, unfold and window resize while keeping your size, position and aspect-ratio settings.
+
+- **iPhone Duo**: tested on the folded cover screen, the unfolded inner screen, and while folding and unfolding live.
+- **Android foldables (Galaxy Z Fold, Pixel Fold), tablets and multi-window**: The plugin follows the live window size instead of a size cached at launch.
 
 ## Good to know
 
