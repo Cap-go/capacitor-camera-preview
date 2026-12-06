@@ -124,10 +124,16 @@ If it don't work in dark mode here is issue who explain how to fix it: https://g
 
 ## Foldables, tablets and split screen
 
-The camera preview re-lays out on fold, unfold and window resize while keeping your size, position and aspect-ratio settings.
+The camera preview re-lays out when the window width changes (fold, unfold, Split View or multi-window) while keeping your size, position and aspect-ratio settings. Some changes are left to you:
+
+- A height-only change, such as the keyboard opening, is ignored on both platforms.
+- On iOS with `rotateWhenOrientationChanged: false`, a fold that also changes orientation does not re-lay out the preview.
+- On Android, a preview you positioned explicitly (`setPreviewSize`, or `x`/`y` on start or `setAspectRatio`) keeps its position when the width changes; only auto-sized and centred or top/bottom anchored previews move.
+
+In those cases, call `setPreviewSize` or `setAspectRatio` with the new geometry yourself.
 
 - **iPhone Duo**: the example app was tested on the iPhone Duo simulator (iOS 27.2) through a live fold and unfold. The simulator has no camera, so the native preview relayout is covered by unit tests and still needs a check on a physical foldable.
-- **Android foldables (Galaxy Z Fold, Pixel Fold), tablets and multi-window**: the preview follows the live window size instead of a size cached at launch, and size, position and video settings survive the relayout.
+- **Android foldables (Galaxy Z Fold, Pixel Fold), tablets and multi-window**: auto-sized and anchored previews follow the live window width instead of a size cached at launch, and size, position and video settings survive the relayout.
 
 ## Good to know
 
