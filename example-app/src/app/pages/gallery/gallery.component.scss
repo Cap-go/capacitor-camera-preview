@@ -1,12 +1,16 @@
 :host {
   ion-content {
     --padding: 1rem;
+    // Keep thumbnails clear of side safe areas (landscape notch, iPhone Duo cover camera column).
+    --padding-start: var(--ion-safe-area-left, 0px);
+    --padding-end: var(--ion-safe-area-right, 0px);
     display: block;
   }
 
   .media-grid {
     display: grid;
-    grid-template-columns: repeat(2, 1fr); // Show 2 items per row
+    // Two per row on phones, more on wide (unfolded foldable, tablet) screens.
+    grid-template-columns: repeat(auto-fill, minmax(min(160px, 40vw), 1fr));
     gap: 0.5rem;
     padding: 0.5rem;
   }

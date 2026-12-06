@@ -24,6 +24,16 @@
     <string>$(CURRENT_PROJECT_VERSION)</string>
     <key>LSRequiresIPhoneOS</key>
     <true/>
+    <key>NSCameraUsageDescription</key>
+    <string>To show the camera preview and take photos and videos</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>To record audio with videos</string>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>To save photos to your gallery</string>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>To save photos and videos to your gallery</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>To add location data to your photos</string>
     <key>UILaunchStoryboardName</key>
     <string>LaunchScreen</string>
     <key>UIMainStoryboardFile</key>

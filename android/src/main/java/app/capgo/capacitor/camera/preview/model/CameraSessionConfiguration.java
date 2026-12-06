@@ -228,6 +228,25 @@ public class CameraSessionConfiguration {
         this.captureResolutionHeight = height;
     }
 
+    /**
+     * Copies the settings that are not constructor arguments (they are set after construction)
+     * from {@code source}, so a configuration rebuilt for a new layout or aspect ratio keeps them.
+     */
+    public void copyMutableStateFrom(CameraSessionConfiguration source) {
+        if (source == null) {
+            return;
+        }
+        setCentered(source.isCentered());
+        setTargetZoom(source.getTargetZoom());
+        setEnablePhysicalDeviceSelection(source.isPhysicalDeviceSelectionEnabled());
+        setBarcodeScannerEnabled(source.isBarcodeScannerEnabled());
+        copyCaptureResolutionFrom(source);
+        setVideoCodec(source.getVideoCodec());
+        setVideoBitrate(source.getVideoBitrate());
+        setVideoStabilizationMode(source.getVideoStabilizationMode());
+        setMirrorFrontCamera(source.isMirrorFrontCamera());
+    }
+
     public void copyCaptureResolutionFrom(CameraSessionConfiguration source) {
         if (source == null) {
             this.captureResolutionWidth = null;
