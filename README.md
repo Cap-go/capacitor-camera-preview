@@ -58,16 +58,16 @@ A **free**, **fully-featured** alternative to paid camera plugins, built for max
 - **Video recording** - Record with custom settings, no arbitrary limitations
 - **Universal device support** - Tested across hundreds of Android and iOS devices
 - **Performance optimized** - Direct camera stream access, efficient memory usage
-- **Modern package management** - Supports both Swift Package Manager (SPM) and CocoaPods (SPM-ready for Capacitor 8)
+- **Modern package management** - Supports both Swift Package Manager (SPM) and CocoaPods (SPM-ready for Capacitor 9)
 - **Same JavaScript API** - Compatible interface with paid alternatives
 
 Unlike restrictive paid plugins, you get full camera control to build exactly the experience you want - from QR scanners to professional video apps.
 
 <br>
 
-This plugin is compatible Capacitor 7 and above.
+This plugin v9 targets Capacitor 9 (iOS 16+ and Android minSdk 26+).
 
-Use v6 for Capacitor 6 and below.
+Use v8 for Capacitor 8, v7 for Capacitor 7, and v6 for Capacitor 6 and below.
 
 **PR's are greatly appreciated.**
 
@@ -2017,9 +2017,23 @@ returned by `getWhiteBalanceModes()` until implemented.
 
 | Plugin version | Capacitor compatibility | Maintained |
 | -------------- | ----------------------- | ---------- |
-| v8.\*.\*       | v8.\*.\*                | ✅          |
-| v7.\*.\*       | v7.\*.\*                | On demand   |
+| v9.\*.\*       | v9.\*.\*                | ✅          |
+| v8.\*.\*       | v8.\*.\*                | On demand   |
+| v7.\*.\*       | v7.\*.\*                | ❌          |
 | v6.\*.\*       | v6.\*.\*                | ❌          |
 | v5.\*.\*       | v5.\*.\*                | ❌          |
 
-> **Note:** The major version of this plugin follows the major version of Capacitor. Use the version that matches your Capacitor installation (e.g., plugin v8 for Capacitor 8). Only the latest major version is actively maintained.
+> **Note:** The major version of this plugin follows the major version of Capacitor. Use the version that matches your Capacitor installation (e.g., plugin v9 for Capacitor 9). Only the latest major version is actively maintained.
+
+## Migrating from v8 to v9
+
+v9 of `@capgo/camera-preview` targets Capacitor 9. Update Capacitor and this plugin together, then sync the native projects:
+
+```bash
+npm install @capacitor/core@^9.0.0 @capacitor/cli@^9.0.0 @capacitor/ios@^9.0.0 @capacitor/android@^9.0.0 @capgo/camera-preview@^9.0.0
+npx cap sync
+```
+
+Capacitor 9 requires Node.js 24+, iOS 16+ and Android minSdk 26 / compileSdk 37. Follow the official [Capacitor 9 update guide](https://capacitorjs.com/docs/updating/9-0) for the app-side changes.
+
+No plugin API was removed: the JavaScript API of v9 is the same as v8.

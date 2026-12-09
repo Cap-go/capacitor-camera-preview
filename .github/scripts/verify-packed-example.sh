@@ -43,6 +43,28 @@ case "$platform" in
     rm -rf android
     bunx cap add android
     bunx cap sync android
+    # Capacitor 9 / AGP 9: the throwaway app must not share the plugin's Android namespace (android.uniquePackageNames),
+    # and the Capacitor 9 app template (release minifyEnabled true, no shrinkResources) makes AGP 9.4 lint crash
+    # in its SARIF reporter on NotShrinkingResources. Fix both in the generated app before building it.
+    app_gradle=android/app/build.gradle
+    plugin_ns="$(grep -oE 'namespace[[:space:]]*=?[[:space:]]*"[^"]+"' "$repo_root/android/build.gradle" | head -1 | sed -E 's/.*"([^"]+)"/\1/' || true)"
+    app_ns="$(grep -oE 'namespace[[:space:]]*=?[[:space:]]*"[^"]+"' "$app_gradle" | head -1 | sed -E 's/.*"([^"]+)"/\1/' || true)"
+    if [ -n "$plugin_ns" ] && [ "$plugin_ns" = "$app_ns" ]; then
+      bun -e '
+        const fs = require("node:fs");
+        const [appGradle, manifest, appNs] = process.argv.slice(1);
+        const escaped = appNs.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        fs.writeFileSync(appGradle, fs.readFileSync(appGradle, "utf8").replace(new RegExp(`namespace\\s*=?\\s*"${escaped}"`), `namespace = "${appNs}.example"`));
+        fs.writeFileSync(manifest, fs.readFileSync(manifest, "utf8").replace(/android:name="\.MainActivity"/, `android:name="${appNs}.MainActivity"`));
+      ' "$app_gradle" android/app/src/main/AndroidManifest.xml "$app_ns"
+    fi
+    if grep -qE 'minifyEnabled[[:space:]]*=?[[:space:]]*true' "$app_gradle" && ! grep -q 'shrinkResources' "$app_gradle"; then
+      bun -e '
+        const fs = require("node:fs");
+        const appGradle = process.argv[1];
+        fs.writeFileSync(appGradle, fs.readFileSync(appGradle, "utf8").replace(/^([ \t]*)(minifyEnabled\s*=?\s*true)$/m, "$1$2\n$1shrinkResources true"));
+      ' "$app_gradle"
+    fi
     cd android
     ./gradlew build test
     ;;
@@ -50,7 +72,6 @@ case "$platform" in
     rm -rf ios
     bunx cap add ios
     bunx cap sync ios
-    rm -rf "$HOME/Library/Caches/org.swift.swiftpm/artifacts"/https___github_com_ionic_team_capacitor_swift_pm_releases_download_*
     xcodebuild \
       -project ios/App/App.xcodeproj \
       -scheme App \

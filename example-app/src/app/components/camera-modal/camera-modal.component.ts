@@ -13,7 +13,6 @@ import { GalleryService } from '../../services/gallery.service';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { StatusBar } from '@capacitor/status-bar';
-import { HomeIndicator } from '@capgo/home-indicator';
 import {
   IonCard,
   IonCardContent,
@@ -182,9 +181,8 @@ export class CameraModalComponent implements OnInit, OnDestroy {
   // Listener handle for screen resize events
   #screenResizeListener?: PluginListenerHandle;
 
-  // Status bar and home indicator state tracking
+  // Status bar state tracking
   #previousStatusBarVisible = true;
-  #previousHomeIndicatorVisible = true;
 
   protected async togglePreviewSize(): Promise<void> {
     try {
@@ -272,7 +270,7 @@ export class CameraModalComponent implements OnInit, OnDestroy {
   }
 
   async ngOnInit(): Promise<void> {
-    await this.#hideStatusBarAndHomeIndicator();
+    await this.#hideStatusBar();
     await this.startCamera();
     await this.setupScreenResizeListener();
   }
@@ -280,7 +278,7 @@ export class CameraModalComponent implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     this.stop();
     this.removeScreenResizeListener();
-    this.#showStatusBarAndHomeIndicator();
+    this.#showStatusBar();
   }
 
   protected async startCamera(): Promise<void> {
@@ -1223,9 +1221,9 @@ export class CameraModalComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Hide status bar and home indicator when modal opens
+   * Hide status bar when modal opens
    */
-  async #hideStatusBarAndHomeIndicator(): Promise<void> {
+  async #hideStatusBar(): Promise<void> {
     if (this.isWeb) {
       return; // Skip on web platform
     }
@@ -1238,29 +1236,16 @@ export class CameraModalComponent implements OnInit, OnDestroy {
       // Hide the status bar
       await StatusBar.hide();
 
-      // Try to get current home indicator state and hide it
-      try {
-        const homeIndicatorInfo = await HomeIndicator.isHidden();
-        this.#previousHomeIndicatorVisible = !homeIndicatorInfo.hidden;
-
-        if (!homeIndicatorInfo.hidden) {
-          await HomeIndicator.hide();
-        }
-      } catch (error) {
-        console.warn('Failed to hide home indicator:', error);
-        // Continue execution even if home indicator fails
-      }
-
-      console.log('Status bar and home indicator hidden for camera modal');
+      console.log('Status bar hidden for camera modal');
     } catch (error) {
       console.warn('Failed to hide status bar:', error);
     }
   }
 
   /**
-   * Show status bar and home indicator when modal closes
+   * Show status bar when modal closes
    */
-  #showStatusBarAndHomeIndicator(): void {
+  #showStatusBar(): void {
     if (this.isWeb) {
       return; // Skip on web platform
     }
@@ -1271,14 +1256,9 @@ export class CameraModalComponent implements OnInit, OnDestroy {
         StatusBar.show();
       }
 
-      // Restore home indicator visibility if it was previously visible
-      if (this.#previousHomeIndicatorVisible) {
-        HomeIndicator.show();
-      }
-
-      console.log('Status bar and home indicator restored after camera modal');
+      console.log('Status bar restored after camera modal');
     } catch (error) {
-      console.warn('Failed to restore status bar and home indicator:', error);
+      console.warn('Failed to restore status bar:', error);
     }
   }
 }
