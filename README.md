@@ -2,12 +2,14 @@
 
 Show a live camera preview inside your Capacitor app, behind or around your own UI, and capture photos, frames and video. Build custom camera screens, scanners and AR-style overlays.
 
+`@capgo/camera-preview` is a Capacitor plugin for iOS, Android and Web, usable in Ionic and plain Capacitor apps.
+
 <a href="https://capgo.app/?ref=plugin_camera_preview"><img src="https://capgo.app/readme-banner.svg?repo=Cap-go/capacitor-camera-preview" alt="Capgo - Build Capacitor apps with AI, ship updates instantly" /></a>
 
 <div align="center">
   <p><b>Capgo</b>: push fixes to your Capacitor users in minutes, build signed iOS and Android apps without a Mac, and roll back in one click.</p>
   <h2><a href="https://capgo.app/register/?ref=plugin_camera_preview">➡️ Get started for free</a></h2>
-  <p>14-day unlimited free trial. No credit card required</p>
+  <p>14-day free trial. No credit card required</p>
 </div>
 
 > 🤖 **Building with an AI coding agent?** Install [Capgo skills](https://capgo.app/skills/?ref=plugin_camera_preview) so Claude Code, Codex, Cursor, Copilot, or Gemini CLI know how to install and use `@capgo/camera-preview` in your Capacitor app: `npx skills add Cap-go/capgo-skills`. Then ask your agent: *"Add @capgo/camera-preview to my Capacitor app and wire it up."* [Agent setup guides](https://capgo.app/agents/?ref=plugin_camera_preview) · [Hosted MCP](https://capgo.app/docs/ai/mcp/?ref=plugin_camera_preview)
@@ -49,7 +51,9 @@ We build, improve and fix our plugins with heavy use of AI, so issues usually ge
   Capacitor plugin that allows camera interaction from Javascript and HTML<br>(based on cordova-plugin-camera-preview).
 </p>
 
-## Why Camera Preview?
+<a id="why-camera-preview"></a>
+
+## Why use the Capacitor Camera Preview plugin?
 
 A **free**, **fully-featured** alternative to paid camera plugins, built for maximum flexibility and performance:
 
@@ -244,9 +248,13 @@ Use `barcodeScanner: true` to scan all supported formats. You can also call `sta
 
 ## Documentation
 
-The most complete doc is available here: https://capgo.app/docs/plugins/camera-preview/
+Read the full [Capacitor Camera Preview plugin documentation](https://capgo.app/docs/plugins/camera-preview/) on the Capgo docs, or start with the [Capacitor Camera Preview getting started guide](https://capgo.app/docs/plugins/camera-preview/getting-started/).
 
-# Installation
+Moving from Cordova? Follow the [cordova-plugin-camera-preview to Capacitor migration guide](https://capgo.app/blog/cordova-plugin-camera-preview-alternative/).
+
+<a id="installation"></a>
+
+## Install the Capacitor Camera Preview plugin
 
 You can use our AI-Assisted Setup to install the plugin. Add the Capgo skills to your AI tool using the following command:
 
@@ -455,7 +463,22 @@ Documentation for the [uploader](https://github.com/Cap-go/capacitor-uploader)
   }
 ```
 
-### API
+## Migrating from v8 to v9
+
+v9 of `@capgo/camera-preview` targets Capacitor 9. Update Capacitor and this plugin together, then sync the native projects:
+
+```bash
+npm install @capacitor/core@^9.0.0 @capacitor/cli@^9.0.0 @capacitor/ios@^9.0.0 @capacitor/android@^9.0.0 @capgo/camera-preview@^9.0.0
+npx cap sync
+```
+
+Capacitor 9 requires Node.js 24+, iOS 16+ and Android minSdk 26 / compileSdk 37. Follow the official [Capacitor 9 update guide](https://capacitorjs.com/docs/updating/9-0) for the app-side changes.
+
+No plugin API was removed: the JavaScript API of v9 is the same as v8.
+
+<a id="api"></a>
+
+## Capacitor Camera Preview plugin API
 
 <docgen-index>
 
@@ -2013,7 +2036,9 @@ returned by `getWhiteBalanceModes()` until implemented.
 
 </docgen-api>
 
-## Compatibility
+<a id="compatibility"></a>
+
+## Capacitor version compatibility
 
 | Plugin version | Capacitor compatibility | Maintained |
 | -------------- | ----------------------- | ---------- |
@@ -2024,16 +2049,3 @@ returned by `getWhiteBalanceModes()` until implemented.
 | v5.\*.\*       | v5.\*.\*                | ❌          |
 
 > **Note:** The major version of this plugin follows the major version of Capacitor. Use the version that matches your Capacitor installation (e.g., plugin v9 for Capacitor 9). Only the latest major version is actively maintained.
-
-## Migrating from v8 to v9
-
-v9 of `@capgo/camera-preview` targets Capacitor 9. Update Capacitor and this plugin together, then sync the native projects:
-
-```bash
-npm install @capacitor/core@^9.0.0 @capacitor/cli@^9.0.0 @capacitor/ios@^9.0.0 @capacitor/android@^9.0.0 @capgo/camera-preview@^9.0.0
-npx cap sync
-```
-
-Capacitor 9 requires Node.js 24+, iOS 16+ and Android minSdk 26 / compileSdk 37. Follow the official [Capacitor 9 update guide](https://capacitorjs.com/docs/updating/9-0) for the app-side changes.
-
-No plugin API was removed: the JavaScript API of v9 is the same as v8.
