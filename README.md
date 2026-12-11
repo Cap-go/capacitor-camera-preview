@@ -455,9 +455,7 @@ Documentation for the [uploader](https://github.com/Cap-go/capacitor-uploader)
   }
 ```
 
-### API
-
-<!-- capgo-related-plugins:start -->
+#<!-- capgo-related-plugins:start -->
 ## Related Capgo Plugins
 
 ### Looking for a smaller, single-purpose plugin?
@@ -474,6 +472,8 @@ If you only need one isolated capability from this plugin without the full featu
 - [`@capgo/capacitor-zebra-datawedge`](https://github.com/Cap-go/capacitor-zebra-datawedge) ([docs](https://capgo.app/docs/plugins/zebra-datawedge/)) — Hardware laser/imager barcode & RFID scanning via Zebra DataWedge on Zebra Android devices. Use instead of camera-based `capacitor-barcode-scanner` on rugged Zebra enterprise handhelds.
 
 <!-- capgo-related-plugins:end -->
+
+## API
 
 <docgen-index>
 
