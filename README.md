@@ -457,6 +457,24 @@ Documentation for the [uploader](https://github.com/Cap-go/capacitor-uploader)
 
 ### API
 
+<!-- capgo-related-plugins:start -->
+## Related Capgo Plugins
+
+### Looking for a smaller, single-purpose plugin?
+
+If you only need one isolated capability from this plugin without the full feature set:
+
+- [`@capgo/capacitor-barcode-scanner`](https://github.com/Cap-go/capacitor-barcode-scanner) ([docs](https://capgo.app/docs/plugins/barcode-scanner/)) — Focused alternative if you only need Native QR & barcode scanning (Apple Vision / AVFoundation on iOS, Google ML Kit on Android) and torch toggle. Turn-key native barcode/QR scanner plus reading barcodes from existing image files (`readBarcodesFromImage`) without building a custom camera UI or bundling full photo/video capture code.
+- [`@capgo/capacitor-flash`](https://github.com/Cap-go/capacitor-flash) ([docs](https://capgo.app/docs/plugins/flash/)) — Focused alternative if you only need Device flashlight / torch on/off control. Minimal single-purpose flashlight/torch toggle with iOS torch intensity control and no camera preview session overhead.
+
+### Complementary Capgo plugins
+
+- [`@capgo/capacitor-document-scanner`](https://github.com/Cap-go/capacitor-document-scanner) ([docs](https://capgo.app/docs/plugins/document-scanner/)) — Camera-based document page capture with auto edge detection, cropping, and ML image cleanup (VisionKit / ML Kit). Pairs directly with `capacitor-ocr` for scan-to-text pipelines; use `capacitor-camera-preview` if you need a custom HTML camera UI instead of the native document scanner sheet.
+- [`@capgo/capacitor-ocr`](https://github.com/Cap-go/capacitor-ocr) ([docs](https://capgo.app/docs/plugins/ocr/)) — Offline on-device OCR text recognition (Apple Vision / Google ML Kit) on captured or existing images. Pairs directly with `capacitor-document-scanner` or `capacitor-camera-preview` to extract text from scanned pages or captured photos.
+- [`@capgo/capacitor-zebra-datawedge`](https://github.com/Cap-go/capacitor-zebra-datawedge) ([docs](https://capgo.app/docs/plugins/zebra-datawedge/)) — Hardware laser/imager barcode & RFID scanning via Zebra DataWedge on Zebra Android devices. Use instead of camera-based `capacitor-barcode-scanner` on rugged Zebra enterprise handhelds.
+
+<!-- capgo-related-plugins:end -->
+
 <docgen-index>
 
 * [`start(...)`](#start)
