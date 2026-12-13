@@ -9,7 +9,7 @@ import Foundation
 enum CaptureRotation {
     static let invalidRotationMessage = "Invalid rotation: expected 0, 90, -90, or 180"
 
-    static func parseDegrees(from options: [String: Any]?) -> Int? {
+    static func parseDegrees(from options: [AnyHashable: Any]?) -> Int? {
         guard let options, let raw = options["rotation"] else {
             return nil
         }
