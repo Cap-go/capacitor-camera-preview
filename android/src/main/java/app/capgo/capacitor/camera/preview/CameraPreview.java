@@ -1688,6 +1688,7 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
                 }
                 startVideoBitrate = VideoRecordingOptions.parseVideoBitrate(call.getData());
                 config.setVideoBitrate(startVideoBitrate);
+                config.setMirrorFrontCamera(VideoRecordingOptions.parseMirrorFrontCamera(call.getData(), false));
                 setPendingStartBarcodeScanner(barcodeScannerOptions);
                 if (barcodeScannerOptions == null) {
                     clearActiveBarcodeScanner();
@@ -2994,7 +2995,9 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
             applyVideoBitrateFromCall(call);
             applyVideoStabilizationFromCall(call);
             Integer frameRate = call.getInt("frameRate");
-            boolean mirrorFrontCamera = Boolean.TRUE.equals(call.getBoolean("mirrorFrontCamera", false));
+            boolean sessionMirrorFrontCamera =
+                cameraXView.getSessionConfig() != null && cameraXView.getSessionConfig().isMirrorFrontCamera();
+            boolean mirrorFrontCamera = VideoRecordingOptions.resolveMirrorFrontCamera(sessionMirrorFrontCamera, call.getData());
             cameraXView.startRecordVideo(
                 getMaxDurationMillis(call),
                 getMaxFileSize(call),

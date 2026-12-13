@@ -929,6 +929,7 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
 
         let initialZoomLevel = call.getFloat("initialZoomLevel")
         let allowHapticsAndSystemSoundsDuringRecording = call.getBool("allowHapticsAndSystemSoundsDuringRecording") ?? false
+        let mirrorFrontCamera = call.getBool("mirrorFrontCamera", false) ?? false
 
         let beginStart: () -> Void = {
             if (self.cameraController.captureSession?.isRunning ?? false) && !force {
@@ -968,7 +969,7 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
                 }
             }
 
-            self.cameraController.prepare(cameraPosition: self.cameraPosition, deviceId: deviceId, disableAudio: self.disableAudio, cameraMode: cameraMode, aspectRatio: self.aspectRatio, aspectMode: self.aspectMode, initialZoomLevel: initialZoomLevel, disableFocusIndicator: self.disableFocusIndicator, videoQuality: videoQuality, allowHapticsAndSystemSoundsDuringRecording: allowHapticsAndSystemSoundsDuringRecording, startToken: startToken) { error in
+            self.cameraController.prepare(cameraPosition: self.cameraPosition, deviceId: deviceId, disableAudio: self.disableAudio, cameraMode: cameraMode, aspectRatio: self.aspectRatio, aspectMode: self.aspectMode, initialZoomLevel: initialZoomLevel, disableFocusIndicator: self.disableFocusIndicator, videoQuality: videoQuality, allowHapticsAndSystemSoundsDuringRecording: allowHapticsAndSystemSoundsDuringRecording, mirrorFrontCamera: mirrorFrontCamera, startToken: startToken) { error in
                 if let error = error {
                     print(error)
                     DispatchQueue.main.async {
@@ -1958,7 +1959,11 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
             }
             let allowHapticsAndSystemSoundsDuringRecording = call.getBool("allowHapticsAndSystemSoundsDuringRecording")
                 ?? self.cameraController.allowHapticsAndSystemSoundsDuringRecording
-            let mirrorFrontCamera = call.getBool("mirrorFrontCamera") ?? false
+            let mirrorFrontCamera = VideoRecordingOptions.resolveMirrorFrontCamera(
+                from: call.options["mirrorFrontCamera"],
+                isKeyPresent: call.options["mirrorFrontCamera"] != nil,
+                sessionMirrorFrontCamera: self.cameraController.mirrorFrontCamera
+            )
             try self.cameraController.captureVideo(
                 maxDuration: maxDuration,
                 maxFileSize: maxFileSize,
