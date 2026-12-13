@@ -1457,6 +1457,11 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
         guard rejectUnlessCameraRunning(call) else {
             return
         }
+        let captureRotationDegrees = CaptureRotation.parseDegrees(from: call)
+        if CaptureRotation.isInvalidSentinel(captureRotationDegrees) {
+            call.reject(CaptureRotation.invalidRotationMessage)
+            return
+        }
         let withExifLocation = call.getBool("withExifLocation", false)
         print("[CameraPreview] capture called, withExifLocation: \(withExifLocation)")
 
@@ -1546,10 +1551,6 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
         let mirrorFrontCamera = call.getBool("mirrorFrontCamera", false) ?? false
         let captureOrientation = call.getString("orientation", CaptureOrientationResolver.orientationDevice)
         let captureRotationDegrees = CaptureRotation.parseDegrees(from: call)
-        if CaptureRotation.isInvalidSentinel(captureRotationDegrees) {
-            call.reject(CaptureRotation.invalidRotationMessage)
-            return
-        }
 
         print("[CameraPreview] Raw parameter values - width: \(String(describing: width)), height: \(String(describing: height))")
 

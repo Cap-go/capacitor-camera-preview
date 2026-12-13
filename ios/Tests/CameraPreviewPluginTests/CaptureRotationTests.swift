@@ -18,6 +18,8 @@ final class CaptureRotationTests: XCTestCase {
     func testInvalidRotationUsesSentinel() {
         XCTAssertTrue(CaptureRotation.isInvalidSentinel(CaptureRotation.parseDegrees(from: ["rotation": 45])))
         XCTAssertTrue(CaptureRotation.isInvalidSentinel(CaptureRotation.parseDegrees(from: ["rotation": "90"])))
+        XCTAssertTrue(CaptureRotation.isInvalidSentinel(CaptureRotation.parseDegrees(from: ["rotation": 90.9])))
+        XCTAssertTrue(CaptureRotation.isInvalidSentinel(CaptureRotation.parseDegrees(from: ["rotation": false])))
     }
 
     func testMapsDegreesToVideoOrientation() {

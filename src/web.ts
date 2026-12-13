@@ -28,7 +28,13 @@ import type {
   VideoQuality,
 } from './definitions';
 import { DeviceType } from './definitions';
-import { outputSizeForCaptureRotation, parseCaptureRotation, radiansForCaptureRotation } from './web-capture-rotation';
+import {
+  fitCaptureWithinMaxDimensions,
+  outputSizeForCaptureRotation,
+  parseCaptureRotation,
+  radiansForCaptureRotation,
+  scratchMaxDimensionsForRotation,
+} from './web-capture-rotation';
 import { getWebCaptureImageDrawRects } from './web-capture-scaling';
 
 type WebPermissionState = 'granted' | 'denied' | 'prompt';
@@ -709,39 +715,15 @@ export class CameraPreviewWeb extends WebPlugin implements CameraPreviewPlugin {
         const canvas = document.createElement('canvas');
         const context = canvas.getContext('2d');
 
-        // Calculate capture dimensions
-        let captureWidth = video.videoWidth;
-        let captureHeight = video.videoHeight;
-
-        // If width or height is specified, resize to fit within both maximums while maintaining aspect ratio
-        if (options.width || options.height) {
-          const originalAspectRatio = video.videoWidth / video.videoHeight;
-          const targetWidth = options.width || video.videoWidth;
-          const targetHeight = options.height || video.videoHeight;
-
-          // Calculate dimensions that fit within both maximums
-          if (options.width && options.height) {
-            // Both dimensions specified - fit within both
-            const maxAspectRatio = targetWidth / targetHeight;
-            if (originalAspectRatio > maxAspectRatio) {
-              // Original is wider - fit by width
-              captureWidth = targetWidth;
-              captureHeight = targetWidth / originalAspectRatio;
-            } else {
-              // Original is taller - fit by height
-              captureWidth = targetHeight * originalAspectRatio;
-              captureHeight = targetHeight;
-            }
-          } else if (options.width) {
-            // Only width specified - maintain aspect ratio
-            captureWidth = targetWidth;
-            captureHeight = targetWidth / originalAspectRatio;
-          } else {
-            // Only height specified - maintain aspect ratio
-            captureWidth = targetHeight * originalAspectRatio;
-            captureHeight = targetHeight;
-          }
-        }
+        const scratchLimits = scratchMaxDimensionsForRotation(options.width, options.height, rotation);
+        const fitted = fitCaptureWithinMaxDimensions(
+          video.videoWidth,
+          video.videoHeight,
+          scratchLimits.maxWidth,
+          scratchLimits.maxHeight,
+        );
+        const captureWidth = fitted.width;
+        const captureHeight = fitted.height;
 
         scratch.width = captureWidth;
         scratch.height = captureHeight;

@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 
 import {
+  fitCaptureWithinMaxDimensions,
   INVALID_CAPTURE_ROTATION_MESSAGE,
   outputSizeForCaptureRotation,
   parseCaptureRotation,
   radiansForCaptureRotation,
+  scratchMaxDimensionsForRotation,
 } from './web-capture-rotation';
 
 describe('parseCaptureRotation', () => {
@@ -40,5 +42,21 @@ describe('radiansForCaptureRotation', () => {
   it('converts degrees to radians', () => {
     expect(radiansForCaptureRotation(90)).toBeCloseTo(Math.PI / 2);
     expect(radiansForCaptureRotation(-90)).toBeCloseTo(-Math.PI / 2);
+  });
+});
+
+describe('scratchMaxDimensionsForRotation', () => {
+  it('swaps max limits for quarter turns', () => {
+    expect(scratchMaxDimensionsForRotation(640, 360, 90)).toEqual({ maxWidth: 360, maxHeight: 640 });
+  });
+});
+
+describe('fitCaptureWithinMaxDimensions with rotation limits', () => {
+  it('keeps rotated output within requested max height', () => {
+    const limits = scratchMaxDimensionsForRotation(640, 360, 90);
+    const scratch = fitCaptureWithinMaxDimensions(1920, 1080, limits.maxWidth, limits.maxHeight);
+    const output = outputSizeForCaptureRotation(scratch.width, scratch.height, 90);
+    expect(output.height).toBeLessThanOrEqual(360);
+    expect(output.width).toBeLessThanOrEqual(640);
   });
 });
