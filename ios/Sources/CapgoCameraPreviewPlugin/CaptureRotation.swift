@@ -10,16 +10,19 @@ enum CaptureRotation {
     static let invalidRotationMessage = "Invalid rotation: expected 0, 90, -90, or 180"
 
     static func parseDegrees(from options: [AnyHashable: Any]?) -> Int? {
-        guard let options, let raw = options["rotation"] else {
+        guard let options else {
             return nil
         }
-        if let number = raw as? NSNumber {
-            return validatedDegrees(number.intValue)
+        guard let raw = options["rotation"] else {
+            return nil
         }
-        if let string = raw as? String, let value = Int(string) {
-            return validatedDegrees(value)
+        if raw is NSNull {
+            return nil
         }
-        return CaptureRotation.invalidSentinel
+        guard let number = raw as? NSNumber else {
+            return CaptureRotation.invalidSentinel
+        }
+        return validatedDegrees(number.intValue)
     }
 
     static func parseDegrees(from call: CAPPluginCall) -> Int? {
