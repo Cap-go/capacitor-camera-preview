@@ -19,13 +19,10 @@ enum CaptureRotation {
         if raw is NSNull {
             return nil
         }
-        if raw is Bool {
-            return CaptureRotation.invalidSentinel
-        }
         guard let number = raw as? NSNumber else {
             return CaptureRotation.invalidSentinel
         }
-        if String(cString: number.objCType) == "c" {
+        if CFGetTypeID(number) == CFBooleanGetTypeID() {
             return CaptureRotation.invalidSentinel
         }
         let doubleValue = number.doubleValue
