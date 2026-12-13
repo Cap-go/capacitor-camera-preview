@@ -207,8 +207,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
     private ListenableFuture<FocusMeteringResult> currentFocusFuture = null; // Track current focus operation
     private Integer configuredVideoFrameRate = null;
     private Range<Integer> configuredVideoFrameRateRange = null;
-    private Runnable pendingFrameRateBindSuccess;
-    private java.util.function.Consumer<String> pendingFrameRateBindError;
+    private final DeferredBindCallbacks pendingRebindCallbacks = new DeferredBindCallbacks();
     private String currentExposureMode = "CONTINUOUS"; // Default behavior
     private String currentWhiteBalanceMode = "CONTINUOUS"; // Default behavior
     // Capture/stop coordination
@@ -3964,8 +3963,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                 }
                 sessionConfig.setMirrorFrontCamera(mirrorFrontCamera);
                 if (sessionConfig.isVideoModeEnabled() && isRunning && cameraProvider != null) {
-                    pendingFrameRateBindSuccess = onSuccess;
-                    pendingFrameRateBindError = onError;
+                    pendingRebindCallbacks.enqueue(onSuccess, onError);
                     bindCameraUseCases();
                     return;
                 }
@@ -3981,23 +3979,11 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
     }
 
     private void completePendingFrameRateBindSuccess() {
-        if (pendingFrameRateBindSuccess == null) {
-            return;
-        }
-        Runnable callback = pendingFrameRateBindSuccess;
-        pendingFrameRateBindSuccess = null;
-        pendingFrameRateBindError = null;
-        callback.run();
+        pendingRebindCallbacks.completeSuccess();
     }
 
     private void completePendingFrameRateBindError(String message) {
-        if (pendingFrameRateBindError == null) {
-            return;
-        }
-        java.util.function.Consumer<String> callback = pendingFrameRateBindError;
-        pendingFrameRateBindSuccess = null;
-        pendingFrameRateBindError = null;
-        callback.accept(message);
+        pendingRebindCallbacks.completeError(message);
     }
 
     @OptIn(markerClass = ExperimentalCamera2Interop.class)
@@ -4098,12 +4084,11 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                 configuredVideoFrameRate = frameRate;
                 configuredVideoFrameRateRange = advertisedRange;
                 if (isRunning && cameraProvider != null) {
-                    pendingFrameRateBindSuccess = onSuccess;
-                    pendingFrameRateBindError = (message) -> {
+                    pendingRebindCallbacks.enqueue(onSuccess, (message) -> {
                         configuredVideoFrameRate = previousFrameRate;
                         configuredVideoFrameRateRange = previousRange;
                         onError.accept(message);
-                    };
+                    });
                     bindCameraUseCases();
                     return;
                 }
