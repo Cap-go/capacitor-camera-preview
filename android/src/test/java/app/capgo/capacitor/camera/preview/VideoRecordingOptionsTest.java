@@ -75,10 +75,17 @@ public class VideoRecordingOptionsTest {
     }
 
     @Test
-    public void resolveMirrorFrontCamera_usesSessionWhenOmittedOnRecord() throws Exception {
+    public void resolveMirrorFrontCamera_usesStartDefaultWhenOmittedOnRecord() throws Exception {
         assertTrue(VideoRecordingOptions.resolveMirrorFrontCamera(true, new JSONObject()));
         assertFalse(VideoRecordingOptions.resolveMirrorFrontCamera(false, null));
         assertFalse(VideoRecordingOptions.resolveMirrorFrontCamera(true, new JSONObject("{\"mirrorFrontCamera\":false}")));
         assertTrue(VideoRecordingOptions.resolveMirrorFrontCamera(false, new JSONObject("{\"mirrorFrontCamera\":true}")));
+    }
+
+    @Test
+    public void resolveMirrorFrontCamera_restoresStartDefaultAfterPerCallOverride() throws Exception {
+        boolean startDefault = false;
+        assertTrue(VideoRecordingOptions.resolveMirrorFrontCamera(startDefault, new JSONObject("{\"mirrorFrontCamera\":true}")));
+        assertFalse(VideoRecordingOptions.resolveMirrorFrontCamera(startDefault, new JSONObject()));
     }
 }
