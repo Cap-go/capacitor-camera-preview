@@ -1686,7 +1686,7 @@ extension CameraController {
         self.updateVideoOrientation()
     }
 
-    func captureImage(width: Int?, height: Int?, quality: Float, gpsLocation: CLLocation?, embedTimestamp: Bool, embedLocation: Bool, photoQualityPrioritization: String, captureOrientationMode: String?, completion: @escaping (UIImage?, Data?, [AnyHashable: Any]?, Error?) -> Void) {
+    func captureImage(width: Int?, height: Int?, quality: Float, gpsLocation: CLLocation?, embedTimestamp: Bool, embedLocation: Bool, photoQualityPrioritization: String, captureOrientationMode: String?, captureRotationDegrees: Int? = nil, completion: @escaping (UIImage?, Data?, [AnyHashable: Any]?, Error?) -> Void) {
         guard let photoOutput = self.photoOutput else {
             completion(nil, nil, nil, NSError(domain: "Camera", code: 0, userInfo: [NSLocalizedDescriptionKey: "Photo output is not available"]))
             return
@@ -1707,10 +1707,11 @@ extension CameraController {
             let captureOrientation = CaptureOrientationResolver.resolveOrientation(
                 mode: captureOrientationMode,
                 previewOrientation: previewOrientation,
-                deviceOrientation: self.getPhysicalOrientation()
+                deviceOrientation: self.getPhysicalOrientation(),
+                rotationDegrees: captureRotationDegrees
             )
             orientationUsedForCapture = captureOrientation
-            if CaptureOrientationResolver.usesDeviceOrientation(mode: captureOrientationMode) {
+            if captureRotationDegrees == nil, CaptureOrientationResolver.usesDeviceOrientation(mode: captureOrientationMode) {
                 self.lastCaptureOrientation = captureOrientation
             }
             self.setVideoOrientation(captureOrientation, on: connection)
@@ -3716,7 +3717,7 @@ extension CameraController {
         }
     }
 
-    func captureVideo(maxDuration: Float? = nil, maxFileSize: Int? = nil, allowHapticsAndSystemSoundsDuringRecording: Bool = false, mirrorFrontCamera: Bool = false) throws {
+    func captureVideo(maxDuration: Float? = nil, maxFileSize: Int? = nil, allowHapticsAndSystemSoundsDuringRecording: Bool = false, mirrorFrontCamera: Bool = false, rotationDegrees: Int? = nil) throws {
         guard let captureSession = self.captureSession, captureSession.isRunning else {
             throw CameraControllerError.captureSessionIsMissing
         }
@@ -3767,8 +3768,13 @@ extension CameraController {
 
         if let connection = fileVideoOutput.connection(with: .video) {
             if connection.isEnabled == false { connection.isEnabled = true }
-            // Goes off accelerometer now
-            self.setVideoOrientation(self.getPhysicalOrientation(), on: connection)
+            let videoOrientation: AVCaptureVideoOrientation
+            if let rotationDegrees {
+                videoOrientation = CaptureRotation.toVideoOrientation(rotationDegrees)
+            } else {
+                videoOrientation = self.getPhysicalOrientation()
+            }
+            self.setVideoOrientation(videoOrientation, on: connection)
 
             // Opt-in: mirror front-camera recordings so the file matches selfie preview.
             if mirrorFrontCamera, self.currentCameraPosition == .front, connection.isVideoMirroringSupported {

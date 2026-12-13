@@ -28,6 +28,7 @@ import type {
   VideoQuality,
 } from './definitions';
 import { DeviceType } from './definitions';
+import { outputSizeForCaptureRotation, parseCaptureRotation, radiansForCaptureRotation } from './web-capture-rotation';
 import { getWebCaptureImageDrawRects } from './web-capture-scaling';
 
 type WebPermissionState = 'granted' | 'denied' | 'prompt';
@@ -684,6 +685,14 @@ export class CameraPreviewWeb extends WebPlugin implements CameraPreviewPlugin {
 
   async capture(options: CameraPreviewPictureOptions): Promise<any> {
     return new Promise((resolve, reject) => {
+      let rotation;
+      try {
+        rotation = parseCaptureRotation(options.rotation);
+      } catch (error) {
+        reject(error);
+        return;
+      }
+
       const video = document.getElementById(DEFAULT_VIDEO_ID) as HTMLVideoElement;
       if (!video?.srcObject) {
         reject(new Error('camera is not running'));
@@ -695,6 +704,8 @@ export class CameraPreviewWeb extends WebPlugin implements CameraPreviewPlugin {
       let base64EncodedImage;
 
       if (video && video.videoWidth > 0 && video.videoHeight > 0) {
+        const scratch = document.createElement('canvas');
+        const scratchContext = scratch.getContext('2d');
         const canvas = document.createElement('canvas');
         const context = canvas.getContext('2d');
 
@@ -732,13 +743,13 @@ export class CameraPreviewWeb extends WebPlugin implements CameraPreviewPlugin {
           }
         }
 
-        canvas.width = captureWidth;
-        canvas.height = captureHeight;
+        scratch.width = captureWidth;
+        scratch.height = captureHeight;
 
         // Opt-in selfie-style mirror for front camera captures.
         if (!this.isBackCamera && options.mirrorFrontCamera === true) {
-          context?.translate(captureWidth, 0);
-          context?.scale(-1, 1);
+          scratchContext?.translate(captureWidth, 0);
+          scratchContext?.scale(-1, 1);
         }
         const { sx, sy, sWidth, sHeight, dx, dy, dWidth, dHeight } = getWebCaptureImageDrawRects(
           video.videoWidth,
@@ -746,7 +757,20 @@ export class CameraPreviewWeb extends WebPlugin implements CameraPreviewPlugin {
           captureWidth,
           captureHeight,
         );
-        context?.drawImage(video, sx, sy, sWidth, sHeight, dx, dy, dWidth, dHeight);
+        scratchContext?.drawImage(video, sx, sy, sWidth, sHeight, dx, dy, dWidth, dHeight);
+
+        const outputSize = outputSizeForCaptureRotation(captureWidth, captureHeight, rotation);
+        canvas.width = outputSize.width;
+        canvas.height = outputSize.height;
+        if (rotation !== undefined && rotation !== 0) {
+          context?.save();
+          context?.translate(outputSize.width / 2, outputSize.height / 2);
+          context?.rotate(radiansForCaptureRotation(rotation));
+          context?.drawImage(scratch, -captureWidth / 2, -captureHeight / 2);
+          context?.restore();
+        } else {
+          context?.drawImage(scratch, 0, 0);
+        }
 
         if (options.saveToGallery) {
           // saveToGallery is not supported on web

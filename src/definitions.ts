@@ -467,6 +467,13 @@ export interface CameraPreviewOptions {
    */
   mirrorFrontCamera?: boolean;
   /**
+   * Explicit clockwise rotation for the recorded video file in degrees. Bypasses the native
+   * accelerometer resolver for this recording. Same semantics as `rotation` on `capture()`.
+   * Ignored on web (browser handles orientation from the `MediaStream`).
+   * @platform android, ios
+   */
+  rotation?: CaptureRotationDegrees;
+  /**
    * Starts barcode scanning together with the camera preview.
    * Set to `true` or pass options to scan all supported formats.
    * Omit this option to keep barcode scanning disabled at startup.
@@ -555,6 +562,13 @@ export interface CameraPreviewPictureOptions {
    * @since 8.13.0
    */
   orientation?: 'preview' | 'device';
+  /**
+   * Explicit clockwise rotation for the output file in degrees. Bypasses `orientation` and the
+   * native accelerometer resolver for this capture. Values match resolver poses on Android and iOS:
+   * `90` is landscape with the device top edge to the left, `-90` is landscape with the top edge to the right.
+   * @platform android, ios, web
+   */
+  rotation?: CaptureRotationDegrees;
 }
 
 /** Represents EXIF data extracted from an image. */
@@ -563,6 +577,14 @@ export interface ExifData {
 }
 
 export type PictureFormat = 'jpeg' | 'png';
+
+/**
+ * Clockwise rotation in degrees to write captured media upright in the output file.
+ * Matches native accelerometer resolver poses: `0` portrait upright,
+ * `90` landscape with the device top edge to the left, `-90` landscape with the top edge to the right,
+ * `180` upside-down portrait. When set on a call, the orientation resolver is bypassed for that call.
+ */
+export type CaptureRotationDegrees = 0 | 90 | -90 | 180;
 
 /** Defines a standard picture size with width and height. */
 export interface PictureSize {
@@ -857,7 +879,7 @@ export interface CameraPreviewPlugin {
   /**
    * Starts recording a video.
    *
-   * Supports `frameRate`, `videoCodec`, `videoBitrate`, `videoStabilizationMode`, `maxDuration`, `maxFileSize`, `disableAudio`, `allowHapticsAndSystemSoundsDuringRecording`, and `mirrorFrontCamera` on each call.
+   * Supports `frameRate`, `videoCodec`, `videoBitrate`, `videoStabilizationMode`, `maxDuration`, `maxFileSize`, `disableAudio`, `allowHapticsAndSystemSoundsDuringRecording`, `mirrorFrontCamera`, and `rotation` on each call.
    *
    * @param {CameraPreviewOptions} options - The options for video recording.
    * @returns {Promise<void>} A promise that resolves when video recording starts.

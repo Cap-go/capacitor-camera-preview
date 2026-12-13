@@ -541,6 +541,11 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
         final boolean embedLocation = Boolean.TRUE.equals(call.getBoolean("embedLocation"));
         final boolean mirrorFrontCamera = Boolean.TRUE.equals(call.getBoolean("mirrorFrontCamera"));
         final String orientation = call.getString("orientation", CaptureOrientationResolver.ORIENTATION_DEVICE);
+        Integer rotationDegrees = CaptureRotation.parseDegrees(call);
+        if (CaptureRotation.isInvalidSentinel(rotationDegrees)) {
+            call.reject(CaptureRotation.INVALID_ROTATION_MESSAGE);
+            return;
+        }
 
         cameraXView.capturePhoto(
             quality,
@@ -551,7 +556,8 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
             embedTimestamp,
             embedLocation,
             mirrorFrontCamera,
-            orientation
+            orientation,
+            rotationDegrees
         );
     }
 
@@ -2995,11 +3001,17 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
             applyVideoStabilizationFromCall(call);
             Integer frameRate = call.getInt("frameRate");
             boolean mirrorFrontCamera = Boolean.TRUE.equals(call.getBoolean("mirrorFrontCamera", false));
+            Integer rotationDegrees = CaptureRotation.parseDegrees(call);
+            if (CaptureRotation.isInvalidSentinel(rotationDegrees)) {
+                call.reject(CaptureRotation.INVALID_ROTATION_MESSAGE);
+                return;
+            }
             cameraXView.startRecordVideo(
                 getMaxDurationMillis(call),
                 getMaxFileSize(call),
                 frameRate,
                 mirrorFrontCamera,
+                rotationDegrees,
                 call::resolve,
                 (message) -> call.reject("Failed to start video recording: " + message)
             );
