@@ -470,6 +470,12 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
             return;
         }
 
+        // Reject a bad rotation before any permission prompt or location lookup.
+        if (CaptureRotation.isInvalidSentinel(CaptureRotation.parseDegrees(call))) {
+            call.reject(CaptureRotation.INVALID_ROTATION_MESSAGE);
+            return;
+        }
+
         final boolean withExifLocation = Boolean.TRUE.equals(call.getBoolean("withExifLocation", false));
 
         if (withExifLocation) {
@@ -2996,16 +3002,17 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
             return;
         }
         try {
-            applyVideoCodecFromCall(call);
-            applyVideoBitrateFromCall(call);
-            applyVideoStabilizationFromCall(call);
-            Integer frameRate = call.getInt("frameRate");
-            boolean mirrorFrontCamera = Boolean.TRUE.equals(call.getBoolean("mirrorFrontCamera", false));
+            // Validate rotation first so a rejected call leaves codec, bitrate and stabilization untouched.
             Integer rotationDegrees = CaptureRotation.parseDegrees(call);
             if (CaptureRotation.isInvalidSentinel(rotationDegrees)) {
                 call.reject(CaptureRotation.INVALID_ROTATION_MESSAGE);
                 return;
             }
+            applyVideoCodecFromCall(call);
+            applyVideoBitrateFromCall(call);
+            applyVideoStabilizationFromCall(call);
+            Integer frameRate = call.getInt("frameRate");
+            boolean mirrorFrontCamera = Boolean.TRUE.equals(call.getBoolean("mirrorFrontCamera", false));
             cameraXView.startRecordVideo(
                 getMaxDurationMillis(call),
                 getMaxFileSize(call),

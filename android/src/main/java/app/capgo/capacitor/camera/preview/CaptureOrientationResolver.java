@@ -32,6 +32,13 @@ public final class CaptureOrientationResolver {
         return deviceRotation;
     }
 
+    /**
+     * @return {@code false} when an explicit rotation is given, so callers can skip sampling the accelerometer.
+     */
+    public static boolean needsDeviceRotation(Integer rotationDegrees) {
+        return rotationDegrees == null;
+    }
+
     public static boolean usesDeviceOrientation(String orientationMode) {
         return !ORIENTATION_PREVIEW.equals(orientationMode);
     }

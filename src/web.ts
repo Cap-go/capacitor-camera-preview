@@ -29,10 +29,11 @@ import type {
 } from './definitions';
 import { DeviceType } from './definitions';
 import {
+  canvasSizeFor,
+  captureOutputMatrix,
   fitCaptureWithinMaxDimensions,
   outputSizeForCaptureRotation,
   parseCaptureRotation,
-  radiansForCaptureRotation,
   scratchMaxDimensionsForRotation,
 } from './web-capture-rotation';
 import { getWebCaptureImageDrawRects } from './web-capture-scaling';
@@ -716,11 +717,13 @@ export class CameraPreviewWeb extends WebPlugin implements CameraPreviewPlugin {
         const context = canvas.getContext('2d');
 
         const scratchLimits = scratchMaxDimensionsForRotation(options.width, options.height, rotation);
-        const fitted = fitCaptureWithinMaxDimensions(
-          video.videoWidth,
-          video.videoHeight,
-          scratchLimits.maxWidth,
-          scratchLimits.maxHeight,
+        const fitted = canvasSizeFor(
+          fitCaptureWithinMaxDimensions(
+            video.videoWidth,
+            video.videoHeight,
+            scratchLimits.maxWidth,
+            scratchLimits.maxHeight,
+          ),
         );
         const captureWidth = fitted.width;
         const captureHeight = fitted.height;
@@ -728,11 +731,6 @@ export class CameraPreviewWeb extends WebPlugin implements CameraPreviewPlugin {
         scratch.width = captureWidth;
         scratch.height = captureHeight;
 
-        // Opt-in selfie-style mirror for front camera captures.
-        if (!this.isBackCamera && options.mirrorFrontCamera === true) {
-          scratchContext?.translate(captureWidth, 0);
-          scratchContext?.scale(-1, 1);
-        }
         const { sx, sy, sWidth, sHeight, dx, dy, dWidth, dHeight } = getWebCaptureImageDrawRects(
           video.videoWidth,
           video.videoHeight,
@@ -744,15 +742,13 @@ export class CameraPreviewWeb extends WebPlugin implements CameraPreviewPlugin {
         const outputSize = outputSizeForCaptureRotation(captureWidth, captureHeight, rotation);
         canvas.width = outputSize.width;
         canvas.height = outputSize.height;
-        if (rotation !== undefined && rotation !== 0) {
-          context?.save();
-          context?.translate(outputSize.width / 2, outputSize.height / 2);
-          context?.rotate(radiansForCaptureRotation(rotation));
-          context?.drawImage(scratch, -captureWidth / 2, -captureHeight / 2);
-          context?.restore();
-        } else {
-          context?.drawImage(scratch, 0, 0);
-        }
+        // Opt-in selfie-style mirror for front camera captures, applied to the rotated output
+        // so it stays a horizontal mirror of the final photo.
+        const mirrorHorizontally = !this.isBackCamera && options.mirrorFrontCamera === true;
+        const matrix = captureOutputMatrix(captureWidth, captureHeight, rotation, mirrorHorizontally);
+        context?.setTransform(matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]);
+        context?.drawImage(scratch, 0, 0);
+        context?.setTransform(1, 0, 0, 1, 0, 0);
 
         if (options.saveToGallery) {
           // saveToGallery is not supported on web

@@ -1,6 +1,7 @@
 package app.capgo.capacitor.camera.preview;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -49,5 +50,22 @@ public class CaptureRotationTest {
             Surface.ROTATION_270,
             CaptureOrientationResolver.resolveRotation("preview", Surface.ROTATION_0, Surface.ROTATION_90, -90)
         );
+    }
+
+    @Test
+    public void invalidRotationIsDetectedBeforeCaptureWork() throws Exception {
+        assertTrue(
+            CaptureRotation.isInvalidSentinel(CaptureRotation.parseDegrees(new JSONObject("{\"rotation\":45,\"withExifLocation\":true}")))
+        );
+        assertTrue(
+            CaptureRotation.isInvalidSentinel(CaptureRotation.parseDegrees(new JSONObject("{\"rotation\":45,\"videoCodec\":\"hvc1\"}")))
+        );
+    }
+
+    @Test
+    public void explicitRotationSkipsDeviceRotationSampling() {
+        assertTrue(CaptureOrientationResolver.needsDeviceRotation(null));
+        assertFalse(CaptureOrientationResolver.needsDeviceRotation(0));
+        assertFalse(CaptureOrientationResolver.needsDeviceRotation(180));
     }
 }

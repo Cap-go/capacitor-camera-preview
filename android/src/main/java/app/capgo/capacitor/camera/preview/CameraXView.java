@@ -2321,7 +2321,10 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         }
 
         int displayRotation = getDisplayRotationFallback();
-        int deviceRotation = getRotationFromAccelerometer();
+        // An explicit rotation bypasses the resolver, so do not touch the accelerometer state.
+        int deviceRotation = CaptureOrientationResolver.needsDeviceRotation(rotationDegrees)
+            ? getRotationFromAccelerometer()
+            : displayRotation;
         int rotation = CaptureOrientationResolver.resolveRotation(orientationMode, displayRotation, deviceRotation, rotationDegrees);
         lastCaptureRotation = rotation;
         imageCapture.setTargetRotation(rotation);

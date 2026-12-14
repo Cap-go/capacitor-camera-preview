@@ -1701,12 +1701,13 @@ extension CameraController {
             return
         }
 
-        var orientationUsedForCapture = self.getPhysicalOrientation()
+        // An explicit rotation bypasses the resolver, so do not sample the physical orientation:
+        // that call updates lastReliableCaptureOrientation.
+        var orientationUsedForCapture = captureRotationDegrees.map(CaptureRotation.toVideoOrientation) ?? self.getPhysicalOrientation()
         if let connection = photoOutput.connection(with: .video) {
-            let previewOrientation = self.getPreviewLayerVideoOrientation() ?? self.getVideoOrientation()
             let captureOrientation = CaptureOrientationResolver.resolveOrientation(
                 mode: captureOrientationMode,
-                previewOrientation: previewOrientation,
+                previewOrientation: self.getPreviewLayerVideoOrientation() ?? self.getVideoOrientation(),
                 deviceOrientation: self.getPhysicalOrientation(),
                 rotationDegrees: captureRotationDegrees
             )
@@ -2127,8 +2128,9 @@ extension CameraController {
     ) -> UIImage {
         if AspectRatioLayout.isFillMode(aspectRatio) {
             guard let ratio = visibleFillRatio else {
-                // fill + contain shows the whole frame, so keep the full photo.
-                return image
+                // fill + contain shows the whole frame, so keep the full photo, with the capture
+                // orientation applied to the pixels (the encoder writes orientation 1).
+                return CaptureRotation.uprightFullFrame(image)
             }
             return cropImage(image, toAspectRatio: ratio) ?? image
         }

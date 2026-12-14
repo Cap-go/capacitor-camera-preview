@@ -1,6 +1,7 @@
 import AVFoundation
 import Capacitor
 import Foundation
+import UIKit
 
 /// Maps app-provided capture rotation degrees to `AVCaptureVideoOrientation`.
 /// Values match `PhysicalOrientationResolver` when the device is held in that pose:
@@ -65,5 +66,10 @@ enum CaptureRotation {
         default:
             fatalError(invalidRotationMessage)
         }
+    }
+
+    /// Applies the image orientation to the pixels so the saved photo keeps the capture rotation.
+    static func uprightFullFrame(_ image: UIImage) -> UIImage {
+        image.fixedOrientation() ?? image
     }
 }

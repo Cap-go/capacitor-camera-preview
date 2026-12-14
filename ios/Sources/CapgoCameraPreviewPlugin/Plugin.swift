@@ -1934,6 +1934,12 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
     }
 
     @objc func startRecordVideo(_ call: CAPPluginCall) {
+        // Validate rotation first so a rejected call leaves codec, bitrate and stabilization untouched.
+        let recordingRotationDegrees = CaptureRotation.parseDegrees(from: call)
+        if CaptureRotation.isInvalidSentinel(recordingRotationDegrees) {
+            call.reject(CaptureRotation.invalidRotationMessage)
+            return
+        }
         let maxDuration = call.getFloat("maxDuration")
         let maxFileSize = call.getInt("maxFileSize")
         if let videoCodec = call.getString("videoCodec") {
@@ -1965,11 +1971,6 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
             let allowHapticsAndSystemSoundsDuringRecording = call.getBool("allowHapticsAndSystemSoundsDuringRecording")
                 ?? self.cameraController.allowHapticsAndSystemSoundsDuringRecording
             let mirrorFrontCamera = call.getBool("mirrorFrontCamera") ?? false
-            let recordingRotationDegrees = CaptureRotation.parseDegrees(from: call)
-            if CaptureRotation.isInvalidSentinel(recordingRotationDegrees) {
-                call.reject(CaptureRotation.invalidRotationMessage)
-                return
-            }
             try self.cameraController.captureVideo(
                 maxDuration: maxDuration,
                 maxFileSize: maxFileSize,

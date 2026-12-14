@@ -20,16 +20,16 @@ enum CaptureOrientationResolver {
 
     static func resolveOrientation(
         mode: String?,
-        previewOrientation: AVCaptureVideoOrientation,
-        deviceOrientation: AVCaptureVideoOrientation,
+        previewOrientation: @autoclosure () -> AVCaptureVideoOrientation,
+        deviceOrientation: @autoclosure () -> AVCaptureVideoOrientation,
         rotationDegrees: Int?
     ) -> AVCaptureVideoOrientation {
         if let rotationDegrees {
             return CaptureRotation.toVideoOrientation(rotationDegrees)
         }
         if mode == orientationPreview {
-            return previewOrientation
+            return previewOrientation()
         }
-        return deviceOrientation
+        return deviceOrientation()
     }
 }

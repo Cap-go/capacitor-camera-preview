@@ -56,4 +56,45 @@ final class CaptureRotationTests: XCTestCase {
             .landscapeRight
         )
     }
+
+    func testExplicitRotationDoesNotEvaluatePhysicalOrientation() {
+        var previewEvaluated = false
+        var deviceEvaluated = false
+        let orientation = CaptureOrientationResolver.resolveOrientation(
+            mode: "device",
+            previewOrientation: { previewEvaluated = true; return .portrait }(),
+            deviceOrientation: { deviceEvaluated = true; return .landscapeLeft }(),
+            rotationDegrees: 180
+        )
+        XCTAssertEqual(orientation, .portraitUpsideDown)
+        XCTAssertFalse(previewEvaluated)
+        XCTAssertFalse(deviceEvaluated)
+    }
+
+    func testOmittedRotationStillReadsDeviceOrientation() {
+        var deviceEvaluated = false
+        let orientation = CaptureOrientationResolver.resolveOrientation(
+            mode: "device",
+            previewOrientation: .portrait,
+            deviceOrientation: { deviceEvaluated = true; return .landscapeLeft }(),
+            rotationDegrees: nil
+        )
+        XCTAssertEqual(orientation, .landscapeLeft)
+        XCTAssertTrue(deviceEvaluated)
+    }
+
+    func testUprightFullFrameAppliesImageOrientationToPixels() throws {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 2))
+        let rendered = renderer.image { ctx in
+            UIColor.red.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 4, height: 2))
+        }
+        let cgImage = try XCTUnwrap(rendered.cgImage)
+        let rotated = UIImage(cgImage: cgImage, scale: 1, orientation: .right)
+        let upright = CaptureRotation.uprightFullFrame(rotated)
+        XCTAssertEqual(upright.imageOrientation, .up)
+        let uprightCG = try XCTUnwrap(upright.cgImage)
+        XCTAssertEqual(uprightCG.width, 2)
+        XCTAssertEqual(uprightCG.height, 4)
+    }
 }
