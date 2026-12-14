@@ -55,4 +55,19 @@ final class VideoRecordingOptionsTests: XCTestCase {
         controller.applyRecordingVideoBitrateOverride(invalidOverride)
         XCTAssertEqual(controller.getVideoBitrate(), 1_000_000)
     }
+
+    func testResolveMirrorFrontCameraUsesSessionWhenOmittedOnRecord() {
+        XCTAssertTrue(
+            VideoRecordingOptions.resolveMirrorFrontCamera(from: nil, isKeyPresent: false, sessionMirrorFrontCamera: true)
+        )
+        XCTAssertFalse(
+            VideoRecordingOptions.resolveMirrorFrontCamera(from: nil, isKeyPresent: false, sessionMirrorFrontCamera: false)
+        )
+        XCTAssertFalse(
+            VideoRecordingOptions.resolveMirrorFrontCamera(from: false, isKeyPresent: true, sessionMirrorFrontCamera: true)
+        )
+        XCTAssertTrue(
+            VideoRecordingOptions.resolveMirrorFrontCamera(from: true, isKeyPresent: true, sessionMirrorFrontCamera: false)
+        )
+    }
 }

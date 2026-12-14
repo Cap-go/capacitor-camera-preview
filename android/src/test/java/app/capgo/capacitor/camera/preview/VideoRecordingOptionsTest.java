@@ -1,7 +1,9 @@
 package app.capgo.capacitor.camera.preview;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import org.json.JSONObject;
 import org.junit.Test;
@@ -61,5 +63,29 @@ public class VideoRecordingOptionsTest {
             previewBitrate,
             VideoRecordingOptions.resolveRecordingVideoBitrate(previewBitrate, new JSONObject("{\"videoBitrate\":\"bad\"}"))
         );
+    }
+
+    @Test
+    public void parseMirrorFrontCamera_startOptions() throws Exception {
+        assertFalse(VideoRecordingOptions.parseMirrorFrontCamera(null, false));
+        assertFalse(VideoRecordingOptions.parseMirrorFrontCamera(new JSONObject(), false));
+        assertTrue(VideoRecordingOptions.parseMirrorFrontCamera(new JSONObject("{\"mirrorFrontCamera\":true}"), false));
+        assertFalse(VideoRecordingOptions.parseMirrorFrontCamera(new JSONObject("{\"mirrorFrontCamera\":false}"), true));
+        assertTrue(VideoRecordingOptions.parseMirrorFrontCamera(new JSONObject("{\"mirrorFrontCamera\":null}"), true));
+    }
+
+    @Test
+    public void resolveMirrorFrontCamera_usesStartDefaultWhenOmittedOnRecord() throws Exception {
+        assertTrue(VideoRecordingOptions.resolveMirrorFrontCamera(true, new JSONObject()));
+        assertFalse(VideoRecordingOptions.resolveMirrorFrontCamera(false, null));
+        assertFalse(VideoRecordingOptions.resolveMirrorFrontCamera(true, new JSONObject("{\"mirrorFrontCamera\":false}")));
+        assertTrue(VideoRecordingOptions.resolveMirrorFrontCamera(false, new JSONObject("{\"mirrorFrontCamera\":true}")));
+    }
+
+    @Test
+    public void resolveMirrorFrontCamera_restoresStartDefaultAfterPerCallOverride() throws Exception {
+        boolean startDefault = false;
+        assertTrue(VideoRecordingOptions.resolveMirrorFrontCamera(startDefault, new JSONObject("{\"mirrorFrontCamera\":true}")));
+        assertFalse(VideoRecordingOptions.resolveMirrorFrontCamera(startDefault, new JSONObject()));
     }
 }

@@ -43,6 +43,20 @@ enum VideoRecordingOptions {
         return parseVideoBitrate(from: value)
     }
 
+    /// Per-call override when the key is present; otherwise the value from `start()`.
+    static func resolveMirrorFrontCamera(from value: Any?, isKeyPresent: Bool, sessionMirrorFrontCamera: Bool) -> Bool {
+        guard isKeyPresent else {
+            return sessionMirrorFrontCamera
+        }
+        if let boolValue = value as? Bool {
+            return boolValue
+        }
+        if let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() {
+            return number.boolValue
+        }
+        return false
+    }
+
     static func movieFileOutputSettings(
         codecType: AVVideoCodecType,
         videoBitrate: Int?
