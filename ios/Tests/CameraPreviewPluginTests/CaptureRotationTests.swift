@@ -84,7 +84,9 @@ final class CaptureRotationTests: XCTestCase {
     }
 
     func testUprightFullFrameAppliesImageOrientationToPixels() throws {
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 2))
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 2), format: format)
         let rendered = renderer.image { ctx in
             UIColor.red.setFill()
             ctx.fill(CGRect(x: 0, y: 0, width: 4, height: 2))
