@@ -202,6 +202,8 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
     private Size currentPreviewResolution = null;
     private volatile boolean viewportCropEnabled = false;
     private volatile boolean pendingViewportRebind = false;
+    // True while bindCameraUseCases() has replaced the use cases but deferred binding them.
+    private volatile boolean videoCaptureBindDeferred = false;
     private volatile Size viewportBoundSize = null;
     private View.OnLayoutChangeListener viewportRebindListener = null;
     private ListenableFuture<FocusMeteringResult> currentFocusFuture = null; // Track current focus operation
@@ -642,6 +644,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         rejectPendingFrameRateBindOnStop();
         viewportCropEnabled = false;
         pendingViewportRebind = false;
+        videoCaptureBindDeferred = false;
         viewportBoundSize = null;
         currentDeviceId = null;
         currentPhysicalDeviceId = null;
@@ -1206,6 +1209,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                 synchronized (captureLock) {
                     if (shouldDeferViewportRebind()) {
                         pendingViewportRebind = true;
+                        videoCaptureBindDeferred = true;
                         return;
                     }
                     viewportRebindInFlight = true;
@@ -1239,6 +1243,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                     cameraProvider.unbindAll();
                     bindConfiguredUseCases(bindingPlan, preview);
                 }
+                videoCaptureBindDeferred = false;
 
                 restoreCameraControlStateAfterRebind(exposureCompensationIndexToRestore);
 
@@ -5573,20 +5578,30 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         final boolean requestedMirror = mirrorFrontCamera;
         final Integer requestedFrameRate = frameRate;
 
-        Runnable startRecording = () -> {
-            if (!isSessionMirrorReadyForRecording(requestedMirror)) {
-                onError.accept("Camera mirror configuration changed before recording could start");
-                return;
-            }
-            if (requestedFrameRate != null && !isConfiguredFrameRateReadyForRecording(requestedFrameRate)) {
-                onError.accept("Camera frame rate configuration changed before recording could start");
-                return;
-            }
-            try {
-                startRecordVideo(maxDurationMillis, maxFileSize);
-                onSuccess.run();
-            } catch (Exception e) {
-                onError.accept(e.getMessage());
+        Runnable startRecording = new Runnable() {
+            @Override
+            public void run() {
+                if (!isSessionMirrorReadyForRecording(requestedMirror)) {
+                    onError.accept("Camera mirror configuration changed before recording could start");
+                    return;
+                }
+                if (requestedFrameRate != null && !isConfiguredFrameRateReadyForRecording(requestedFrameRate)) {
+                    onError.accept("Camera frame rate configuration changed before recording could start");
+                    return;
+                }
+                // A deferred rebind replaced videoCapture without binding it. Wait for the bind so the
+                // call only resolves once recording runs on a bound VideoCapture.
+                if (RecordingStartGuards.deferUntilVideoCaptureBound(videoCaptureBindDeferred, pendingRebindCallbacks, this, onError)) {
+                    pendingViewportRebind = true;
+                    maybePerformPendingViewportRebind();
+                    return;
+                }
+                try {
+                    startRecordVideo(maxDurationMillis, maxFileSize);
+                    onSuccess.run();
+                } catch (Exception e) {
+                    onError.accept(e.getMessage());
+                }
             }
         };
 
