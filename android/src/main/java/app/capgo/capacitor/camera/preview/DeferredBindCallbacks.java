@@ -4,7 +4,8 @@ import java.util.function.Consumer;
 
 /**
  * Queues success and error callbacks across multiple deferred {@code bindCameraUseCases()} runs.
- * Later enqueues chain after earlier ones on success; the first error handler is kept.
+ * Later enqueues chain after earlier ones on success. On error every queued handler runs, newest
+ * first, so each request settles and state rollbacks unwind back to the original values.
  */
 final class DeferredBindCallbacks {
 
@@ -25,8 +26,19 @@ final class DeferredBindCallbacks {
         }
         Runnable priorSuccess = pendingSuccess;
         pendingSuccess = () -> {
-            priorSuccess.run();
-            onSuccess.run();
+            try {
+                priorSuccess.run();
+            } finally {
+                onSuccess.run();
+            }
+        };
+        Consumer<String> priorError = pendingError;
+        pendingError = (message) -> {
+            try {
+                onError.accept(message);
+            } finally {
+                priorError.accept(message);
+            }
         };
     }
 

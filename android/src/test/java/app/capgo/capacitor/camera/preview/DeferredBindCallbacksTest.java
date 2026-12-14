@@ -23,13 +23,51 @@ public class DeferredBindCallbacksTest {
     }
 
     @Test
-    public void completeError_usesFirstHandlerOnly() {
+    public void completeError_settlesEveryQueuedHandlerNewestFirst() {
         DeferredBindCallbacks pending = new DeferredBindCallbacks();
         List<String> errors = new ArrayList<>();
         pending.enqueue(() -> {}, (message) -> errors.add("first:" + message));
         pending.enqueue(() -> {}, (message) -> errors.add("second:" + message));
+        pending.enqueue(() -> {}, (message) -> errors.add("third:" + message));
 
         assertTrue(pending.completeError("boom"));
+        assertEquals(List.of("third:boom", "second:boom", "first:boom"), errors);
+        assertFalse(pending.hasPending());
+    }
+
+    @Test
+    public void completeError_unwindsFrameRateRollbacksToOriginalValue() {
+        DeferredBindCallbacks pending = new DeferredBindCallbacks();
+        int[] frameRate = { 30 };
+        int firstPrevious = frameRate[0];
+        frameRate[0] = 60;
+        pending.enqueue(() -> {}, (message) -> frameRate[0] = firstPrevious);
+        int secondPrevious = frameRate[0];
+        frameRate[0] = 120;
+        pending.enqueue(() -> {}, (message) -> frameRate[0] = secondPrevious);
+
+        assertTrue(pending.completeError("rebind failed"));
+        assertEquals(30, frameRate[0]);
+    }
+
+    @Test
+    public void completeError_runsEarlierHandlersEvenIfLaterOneThrows() {
+        DeferredBindCallbacks pending = new DeferredBindCallbacks();
+        List<String> errors = new ArrayList<>();
+        pending.enqueue(() -> {}, (message) -> errors.add("first:" + message));
+        pending.enqueue(
+            () -> {},
+            (message) -> {
+                throw new IllegalStateException("handler failed");
+            }
+        );
+
+        try {
+            pending.completeError("boom");
+        } catch (IllegalStateException expected) {
+            // the later handler failure still propagates
+        }
         assertEquals(List.of("first:boom"), errors);
+        assertFalse(pending.hasPending());
     }
 }
