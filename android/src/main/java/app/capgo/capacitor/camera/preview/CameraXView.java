@@ -3958,6 +3958,10 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                     throw new Exception("Cannot change mirror mode while recording is in progress");
                 }
                 if (sessionConfig.isMirrorFrontCamera() == mirrorFrontCamera) {
+                    if (pendingRebindCallbacks.hasPending()) {
+                        pendingRebindCallbacks.enqueue(onSuccess, onError);
+                        return;
+                    }
                     onSuccess.run();
                     return;
                 }
@@ -4079,6 +4083,18 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                 Range<Integer> advertisedRange = findAdvertisedFpsRangeForRate(frameRate, getAdvertisedFpsRanges());
                 if (advertisedRange == null) {
                     throw new Exception("Unsupported frame rate " + frameRate + " for the active camera");
+                }
+
+                boolean sameConfiguredRate =
+                    java.util.Objects.equals(configuredVideoFrameRate, frameRate) &&
+                    java.util.Objects.equals(configuredVideoFrameRateRange, advertisedRange);
+                if (sameConfiguredRate && isRunning && cameraProvider != null) {
+                    if (pendingRebindCallbacks.hasPending()) {
+                        pendingRebindCallbacks.enqueue(onSuccess, onError);
+                        return;
+                    }
+                    onSuccess.run();
+                    return;
                 }
 
                 configuredVideoFrameRate = frameRate;
@@ -5554,7 +5570,18 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         Runnable onSuccess,
         java.util.function.Consumer<String> onError
     ) {
+        final boolean requestedMirror = mirrorFrontCamera;
+        final Integer requestedFrameRate = frameRate;
+
         Runnable startRecording = () -> {
+            if (!isSessionMirrorReadyForRecording(requestedMirror)) {
+                onError.accept("Camera mirror configuration changed before recording could start");
+                return;
+            }
+            if (requestedFrameRate != null && !isConfiguredFrameRateReadyForRecording(requestedFrameRate)) {
+                onError.accept("Camera frame rate configuration changed before recording could start");
+                return;
+            }
             try {
                 startRecordVideo(maxDurationMillis, maxFileSize);
                 onSuccess.run();
@@ -5564,14 +5591,26 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         };
 
         Runnable afterMirrorConfigured = () -> {
-            if (frameRate == null) {
+            if (!isSessionMirrorReadyForRecording(requestedMirror)) {
+                onError.accept("Camera mirror configuration changed before recording could start");
+                return;
+            }
+            if (requestedFrameRate == null) {
                 mainExecutor.execute(startRecording);
                 return;
             }
-            setVideoFrameRate(frameRate, startRecording, onError);
+            setVideoFrameRate(requestedFrameRate, startRecording, onError);
         };
 
-        applyMirrorFrontCamera(mirrorFrontCamera, afterMirrorConfigured, onError);
+        applyMirrorFrontCamera(requestedMirror, afterMirrorConfigured, onError);
+    }
+
+    private boolean isSessionMirrorReadyForRecording(boolean requestedMirror) {
+        return sessionConfig != null && RecordingStartGuards.mirrorSessionMatches(sessionConfig.isMirrorFrontCamera(), requestedMirror);
+    }
+
+    private boolean isConfiguredFrameRateReadyForRecording(int requestedFrameRate) {
+        return RecordingStartGuards.frameRateMatches(configuredVideoFrameRate, requestedFrameRate);
     }
 
     /** @noinspection ResultOfMethodCallIgnored*/
