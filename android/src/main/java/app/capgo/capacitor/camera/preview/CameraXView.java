@@ -2327,6 +2327,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
             : displayRotation;
         int rotation = CaptureOrientationResolver.resolveRotation(orientationMode, displayRotation, deviceRotation, rotationDegrees);
         lastCaptureRotation = rotation;
+        final int photoCaptureRotation = rotation;
         imageCapture.setTargetRotation(rotation);
         Log.d(
             TAG,
@@ -2492,7 +2493,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                                 originalBitmap = maybeMirrorFrontCameraBitmap(originalBitmap, mirrorFrontCamera);
                                 Bitmap processedBitmap = isViewportCropCurrent()
                                     ? originalBitmap
-                                    : cropBitmapToMatchPreview(originalBitmap);
+                                    : cropBitmapToMatchPreview(originalBitmap, photoCaptureRotation);
                                 if (isViewportCropCurrent()) {
                                     Log.d(TAG, "capturePhoto: Skipping software preview crop (ViewPort active)");
                                 }
@@ -3226,7 +3227,11 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         return bytes;
     }
 
-    private Bitmap cropBitmapToMatchPreview(Bitmap image) {
+    /**
+     * @param captureRotation rotation this photo was captured with; read from the capture, not from
+     *     shared state, so a concurrent recording cannot change the crop of a pending photo.
+     */
+    private Bitmap cropBitmapToMatchPreview(Bitmap image, int captureRotation) {
         if (previewContainer == null || previewView == null) {
             return image;
         }
@@ -3240,37 +3245,13 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         int previewW = Math.max(1, bounds.width());
         int previewH = Math.max(1, bounds.height());
 
-        // Check if device physical orientation differs from UI orientation
-        int rotation = lastCaptureRotation != -1 ? lastCaptureRotation : getRotationFromAccelerometer();
-        boolean physicalInLandscape = rotation == android.view.Surface.ROTATION_90 || rotation == android.view.Surface.ROTATION_270;
-        boolean previewIsPortrait = previewH > previewW;
-
-        // If physical orientation doesn't match preview orientation swap ratio
-        if (physicalInLandscape == previewIsPortrait) {
-            int temp = previewW;
-            previewW = previewH;
-            previewH = temp;
-        }
-
-        float previewRatio = (float) previewW / (float) previewH;
-
-        int imgW = image.getWidth();
-        int imgH = image.getHeight();
-        float imgRatio = (float) imgW / (float) imgH;
-
-        int targetW = imgW;
-        int targetH = imgH;
-        if (imgRatio > previewRatio) {
-            // Image wider than preview: crop width
-            targetW = Math.round(imgH * previewRatio);
-        } else if (imgRatio < previewRatio) {
-            // Image taller than preview: crop height
-            targetH = Math.round(imgW / previewRatio);
-        }
-        int x = Math.max(0, (imgW - targetW) / 2);
-        int y = Math.max(0, (imgH - targetH) / 2);
+        int[] crop = SoftwarePreviewCrop.cropRect(image.getWidth(), image.getHeight(), previewW, previewH, captureRotation);
+        int x = crop[0];
+        int y = crop[1];
+        int cropW = crop[2];
+        int cropH = crop[3];
         try {
-            return Bitmap.createBitmap(image, x, y, Math.min(targetW, imgW - x), Math.min(targetH, imgH - y));
+            return Bitmap.createBitmap(image, x, y, cropW, cropH);
         } catch (Exception ignore) {
             return image;
         }

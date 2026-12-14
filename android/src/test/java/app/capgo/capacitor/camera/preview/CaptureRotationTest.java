@@ -1,5 +1,6 @@
 package app.capgo.capacitor.camera.preview;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
@@ -67,5 +68,29 @@ public class CaptureRotationTest {
         assertTrue(CaptureOrientationResolver.needsDeviceRotation(null));
         assertFalse(CaptureOrientationResolver.needsDeviceRotation(0));
         assertFalse(CaptureOrientationResolver.needsDeviceRotation(180));
+    }
+
+    @Test
+    public void softwareCropUsesThePhotoCaptureRotation() {
+        // 4000x3000 landscape photo, 300x400 portrait preview.
+        int[] landscapeCapture = SoftwarePreviewCrop.cropRect(4000, 3000, 300, 400, Surface.ROTATION_90);
+        assertArrayEquals(new int[] { 0, 0, 4000, 3000 }, landscapeCapture);
+
+        int[] portraitCapture = SoftwarePreviewCrop.cropRect(4000, 3000, 300, 400, Surface.ROTATION_0);
+        assertArrayEquals(new int[] { 875, 0, 2250, 3000 }, portraitCapture);
+    }
+
+    @Test
+    public void softwareCropForMinusNinetyMatchesNinety() {
+        assertArrayEquals(
+            SoftwarePreviewCrop.cropRect(4000, 3000, 300, 400, Surface.ROTATION_90),
+            SoftwarePreviewCrop.cropRect(4000, 3000, 300, 400, CaptureRotation.toSurfaceRotation(-90))
+        );
+    }
+
+    @Test
+    public void softwareCropTrimsHeightForTallImages() {
+        int[] crop = SoftwarePreviewCrop.cropRect(3000, 4000, 300, 300, Surface.ROTATION_0);
+        assertArrayEquals(new int[] { 0, 500, 3000, 3000 }, crop);
     }
 }
