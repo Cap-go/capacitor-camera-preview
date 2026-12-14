@@ -470,7 +470,6 @@ If you only need one isolated capability from this plugin without the full featu
 - [`@capgo/capacitor-document-scanner`](https://github.com/Cap-go/capacitor-document-scanner) ([docs](https://capgo.app/docs/plugins/document-scanner/)) — Camera-based document page capture with auto edge detection, cropping, and ML image cleanup (VisionKit / ML Kit). Pairs directly with `capacitor-ocr` for scan-to-text pipelines; use `capacitor-camera-preview` if you need a custom HTML camera UI instead of the native document scanner sheet.
 - [`@capgo/capacitor-ocr`](https://github.com/Cap-go/capacitor-ocr) ([docs](https://capgo.app/docs/plugins/ocr/)) — Offline on-device OCR text recognition (Apple Vision / Google ML Kit) on captured or existing images. Pairs directly with `capacitor-document-scanner` or `capacitor-camera-preview` to extract text from scanned pages or captured photos.
 - [`@capgo/capacitor-zebra-datawedge`](https://github.com/Cap-go/capacitor-zebra-datawedge) ([docs](https://capgo.app/docs/plugins/zebra-datawedge/)) — Hardware laser/imager barcode & RFID scanning via Zebra DataWedge on Zebra Android devices. Use instead of camera-based `capacitor-barcode-scanner` on rugged Zebra enterprise handhelds.
-
 <!-- capgo-related-plugins:end -->
 
 ## API
