@@ -1177,6 +1177,10 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                     }
 
                     Recorder.Builder recorderBuilder = new Recorder.Builder().setQualitySelector(qualitySelector);
+                    Integer recorderAspectRatio = SessionAspectRatio.cameraXRatio(sessionConfig.getAspectRatio());
+                    if (recorderAspectRatio != null) {
+                        recorderBuilder.setAspectRatio(recorderAspectRatio);
+                    }
                     String videoCodec = sessionConfig.getVideoCodec() != null ? sessionConfig.getVideoCodec() : "avc1";
                     if ("hvc1".equalsIgnoreCase(videoCodec)) {
                         recorderBuilder.setVideoCapabilitiesSource(Recorder.VIDEO_CAPABILITIES_SOURCE_CODEC_CAPABILITIES);
