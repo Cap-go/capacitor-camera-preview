@@ -8,6 +8,7 @@ import androidx.camera.core.AspectRatio;
  * matching the photo resolution strategy.
  */
 final class SessionAspectRatio {
+
     private SessionAspectRatio() {}
 
     static Integer cameraXRatio(String sessionAspectRatio) {
