@@ -33,6 +33,7 @@ We build, improve and fix our plugins with heavy use of AI, so issues usually ge
 - **Foldable ready**: re-lays out on fold and unfold. See [Foldables, tablets and split screen](#foldables-tablets-and-split-screen).
 - **Live preview**: `start()` and `stop()` with position, size, opacity and aspect ratio control.
 - **Capture**: `capture()` for full photos and `captureSample()` for quick frames from the stream.
+- **Per-call rotation**: force the orientation of a photo or video with `rotation`, even when your app UI is locked. See [Per-call capture rotation](#per-call-capture-rotation).
 - **Video**: `startRecordVideo()` and `stopRecordVideo()` with quality, codec, frame rate and stabilization settings.
 - **Camera controls**: flash, zoom, focus, exposure, white balance, `flip()` and `setDeviceId()` to pick a lens.
 - **Barcode scanning**: `startBarcodeScanner()` with `barcodeScanned` events while the preview keeps running.
@@ -241,6 +242,36 @@ await CameraPreview.start({
 
 Use `barcodeScanner: true` to scan all supported formats. You can also call `startBarcodeScanner()` and `stopBarcodeScanner()` after the preview is running to scan only during a specific flow.
 
+
+## Per-call capture rotation
+
+Your app is locked to portrait, but your user is holding the phone sideways. Or your own UI already knows exactly how the file should be oriented. The `rotation` option lets you decide, call by call, how a photo or a video is written to disk, instead of relying on the accelerometer guess.
+
+- **Deterministic output**: pass `0`, `90`, `-90` or `180` and the file comes out upright, the same result on Android, iOS and web (web applies it to photos).
+- **Works on photos and video**: available on `capture()` and `startRecordVideo()`.
+- **No extra setup**: omit it and the plugin keeps resolving the orientation from the device, exactly as before.
+- **Per call, not global**: one capture can be forced to landscape while the next one follows the device.
+
+When to use it:
+
+- Your app UI is rotation-locked but you still want landscape files, driven by your own sensor logic or a user toggle.
+- Document, ID or check scanning flows where the output must always have the same orientation.
+- Tests and automation where the device pose is not reliable, such as emulators and simulators.
+
+Values are clockwise degrees: `0` is portrait upright, `90` is landscape with the device top edge to the left, `-90` is landscape with the top edge to the right, and `180` is upside-down portrait. `rotation` on `startRecordVideo()` is ignored on web, where the browser handles orientation from the stream.
+
+```ts
+import { CameraPreview } from '@capgo/camera-preview';
+
+await CameraPreview.start({ position: 'rear', toBack: true });
+
+// Always write a landscape photo, even when the app UI is locked to portrait.
+const photo = await CameraPreview.capture({ quality: 90, rotation: 90 });
+
+// Record a video with the top edge of the device on the right.
+await CameraPreview.startRecordVideo({ rotation: -90 });
+const video = await CameraPreview.stopRecordVideo();
+```
 
 ## Documentation
 
@@ -1984,7 +2015,9 @@ The available flash modes for the camera.
 
 From T, pick a set of properties whose keys are in the union K
 
-<code>{ [P in K]: T[P]; }</code>
+<code>{
+ [P in K]: T[P];
+ }</code>
 
 
 #### RecordingFinishedReason
