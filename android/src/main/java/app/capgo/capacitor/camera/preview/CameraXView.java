@@ -1093,6 +1093,18 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                     return;
                 }
 
+                // Decide whether to defer before touching any use case reference. While a recording or
+                // photo capture is active the bound use cases must stay as they are, otherwise
+                // captureSample() would reach an unbound ImageCapture until the deferred rebind runs.
+                synchronized (captureLock) {
+                    if (shouldDeferViewportRebind()) {
+                        pendingViewportRebind = true;
+                        return;
+                    }
+                    viewportRebindInFlight = true;
+                    acquiredRebindGuard = true;
+                }
+
                 Log.d(
                     TAG,
                     "Building camera selector with deviceId: " +
@@ -1194,15 +1206,6 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                     } catch (Exception e) {
                         Log.w(TAG, "bindCameraUseCases: Failed to read exposure compensation before rebind", e);
                     }
-                }
-
-                synchronized (captureLock) {
-                    if (shouldDeferViewportRebind()) {
-                        pendingViewportRebind = true;
-                        return;
-                    }
-                    viewportRebindInFlight = true;
-                    acquiredRebindGuard = true;
                 }
 
                 // Unbind any existing use cases and bind new ones
