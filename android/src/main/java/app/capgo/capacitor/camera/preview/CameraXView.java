@@ -4732,6 +4732,28 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
 
         // Don't restart camera if aspect ratio hasn't changed and no position specified
         if (aspectRatio != null && aspectRatio.equals(currentAspectRatio) && x == null && y == null) {
+            // The ratio may only be the start() default. An explicit request for that same ratio
+            // still has to force the recorder, so flip the flag and rebuild video without touching
+            // the preview layout or position.
+            boolean rebuildRecorder = SessionAspectRatio.unchangedRatioNeedsRecorderRebuild(
+                sessionConfig.isVideoModeEnabled(),
+                sessionConfig.isRecorderAspectRatioExplicit()
+            );
+            sessionConfig.setRecorderAspectRatioExplicit(true);
+            if (rebuildRecorder && isRunning && previewContainer != null) {
+                Log.d(TAG, "Aspect ratio unchanged but now explicit, rebuilding the video recorder at " + aspectRatio);
+                runGeometryOnMainThread(() -> {
+                    if (!isRunning || previewContainer == null) {
+                        if (callback != null) callback.run();
+                        return;
+                    }
+                    bindCameraUseCases();
+                    if (callback != null) {
+                        previewContainer.post(callback);
+                    }
+                });
+                return;
+            }
             Log.d(TAG, "Aspect ratio unchanged and no position specified, skipping");
             if (callback != null) callback.run();
             return;

@@ -1,7 +1,9 @@
 package app.capgo.capacitor.camera.preview;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import androidx.camera.core.AspectRatio;
 import org.junit.Test;
@@ -37,5 +39,19 @@ public class SessionAspectRatioTest {
     public void recorderRatio_explicitFourThreeAndUnknown() {
         assertEquals(Integer.valueOf(AspectRatio.RATIO_4_3), SessionAspectRatio.recorderRatio("4:3", true));
         assertEquals(Integer.valueOf(AspectRatio.RATIO_4_3), SessionAspectRatio.recorderRatio("1:1", true));
+    }
+
+    @Test
+    public void unchangedRatio_firstExplicitRequestRebuildsTheRecorderInVideoMode() {
+        // start({ enableVideoMode: true }) without aspectRatio holds the "4:3" default unforced.
+        // setAspectRatio({ aspectRatio: "4:3" }) must then rebuild the recorder at 4:3.
+        assertTrue(SessionAspectRatio.unchangedRatioNeedsRecorderRebuild(true, false));
+    }
+
+    @Test
+    public void unchangedRatio_alreadyExplicitOrPhotoOnlyStaysANoOp() {
+        assertFalse(SessionAspectRatio.unchangedRatioNeedsRecorderRebuild(true, true));
+        assertFalse(SessionAspectRatio.unchangedRatioNeedsRecorderRebuild(false, false));
+        assertFalse(SessionAspectRatio.unchangedRatioNeedsRecorderRebuild(false, true));
     }
 }

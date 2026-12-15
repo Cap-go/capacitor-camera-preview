@@ -21,4 +21,13 @@ final class SessionAspectRatio {
         }
         return AspectRatio.RATIO_4_3;
     }
+
+    /**
+     * setAspectRatio() with the ratio the session already holds is normally a no-op. When video mode
+     * is on and that ratio was only the start() default, the explicit request must still rebuild the
+     * recorder so it follows the ratio. An already explicit, unchanged ratio stays a no-op.
+     */
+    static boolean unchangedRatioNeedsRecorderRebuild(boolean videoModeEnabled, boolean alreadyExplicit) {
+        return videoModeEnabled && !alreadyExplicit;
+    }
 }
