@@ -14,18 +14,28 @@ import org.robolectric.annotation.Config;
 public class SessionAspectRatioTest {
 
     @Test
-    public void cameraXRatio_nullStaysUnset() {
-        assertNull(SessionAspectRatio.cameraXRatio(null));
+    public void recorderRatio_nullStaysUnsetEvenWhenExplicit() {
+        assertNull(SessionAspectRatio.recorderRatio(null, true));
+        assertNull(SessionAspectRatio.recorderRatio(null, false));
     }
 
     @Test
-    public void cameraXRatio_sixteenNine() {
-        assertEquals(Integer.valueOf(AspectRatio.RATIO_16_9), SessionAspectRatio.cameraXRatio("16:9"));
+    public void recorderRatio_defaultedRatioStaysUnset() {
+        // start() fills in "4:3" when the app passed no aspectRatio. That must not force the recorder,
+        // so enableVideoMode apps that never chose a ratio keep their old recorder behavior.
+        assertNull(SessionAspectRatio.recorderRatio("4:3", false));
+        assertNull(SessionAspectRatio.recorderRatio("16:9", false));
+        assertNull(SessionAspectRatio.recorderRatio("1:1", false));
     }
 
     @Test
-    public void cameraXRatio_fourThreeAndUnknown() {
-        assertEquals(Integer.valueOf(AspectRatio.RATIO_4_3), SessionAspectRatio.cameraXRatio("4:3"));
-        assertEquals(Integer.valueOf(AspectRatio.RATIO_4_3), SessionAspectRatio.cameraXRatio("1:1"));
+    public void recorderRatio_explicitSixteenNine() {
+        assertEquals(Integer.valueOf(AspectRatio.RATIO_16_9), SessionAspectRatio.recorderRatio("16:9", true));
+    }
+
+    @Test
+    public void recorderRatio_explicitFourThreeAndUnknown() {
+        assertEquals(Integer.valueOf(AspectRatio.RATIO_4_3), SessionAspectRatio.recorderRatio("4:3", true));
+        assertEquals(Integer.valueOf(AspectRatio.RATIO_4_3), SessionAspectRatio.recorderRatio("1:1", true));
     }
 }

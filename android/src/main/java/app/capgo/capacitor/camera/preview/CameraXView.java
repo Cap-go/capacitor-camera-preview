@@ -1179,7 +1179,10 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                     }
 
                     videoQualitySelector = qualitySelector;
-                    Integer recorderAspectRatio = SessionAspectRatio.cameraXRatio(sessionConfig.getAspectRatio());
+                    Integer recorderAspectRatio = SessionAspectRatio.recorderRatio(
+                        sessionConfig.getAspectRatio(),
+                        sessionConfig.isRecorderAspectRatioExplicit()
+                    );
                     videoCapture = buildVideoCapture(qualitySelector, recorderAspectRatio);
                     recorderAspectRatioForced = recorderAspectRatio != null;
                 }
@@ -1227,6 +1230,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                     bindingPlan = buildLogicalFallbackPlan(sessionConfig, bindingPlan);
                     currentCameraSelector = bindingPlan.selector;
                     cameraProvider.unbindAll();
+                    restoreExplicitRecorderAspectRatio();
                     bindConfiguredUseCasesWithRecorderFallback(bindingPlan, preview);
                 }
 
@@ -1866,6 +1870,26 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
             recorderAspectRatioForced = false;
             bindConfiguredUseCases(bindingPlan, preview);
         }
+    }
+
+    /**
+     * The recorder fallback above drops the forced ratio when the physical lens binding fails.
+     * Before the logical camera retry, put the app's explicit ratio back so that retry still
+     * records at it (the retry has its own recorder fallback if the ratio does not fit there either).
+     */
+    private void restoreExplicitRecorderAspectRatio() {
+        if (!sessionConfig.isVideoModeEnabled() || videoQualitySelector == null || recorderAspectRatioForced) {
+            return;
+        }
+        Integer explicitRatio = SessionAspectRatio.recorderRatio(
+            sessionConfig.getAspectRatio(),
+            sessionConfig.isRecorderAspectRatioExplicit()
+        );
+        if (explicitRatio == null) {
+            return;
+        }
+        videoCapture = buildVideoCapture(videoQualitySelector, explicitRatio);
+        recorderAspectRatioForced = true;
     }
 
     private void bindConfiguredUseCases(CameraBindingPlan bindingPlan, Preview preview) {
@@ -4742,6 +4766,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         );
         copyMutableSessionConfigState(previousConfig, sessionConfig);
         sessionConfig.setCentered(true);
+        sessionConfig.setRecorderAspectRatioExplicit(true);
 
         // Update layout and rebind camera with new aspect ratio
         if (isRunning && previewContainer != null) {

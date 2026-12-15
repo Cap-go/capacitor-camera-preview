@@ -34,6 +34,7 @@ public class CameraSessionConfiguration {
     private boolean mirrorFrontCamera = false;
     private Integer captureResolutionWidth;
     private Integer captureResolutionHeight;
+    private boolean recorderAspectRatioExplicit = false;
 
     public CameraSessionConfiguration(
         String deviceId,
@@ -245,6 +246,20 @@ public class CameraSessionConfiguration {
         setVideoBitrate(source.getVideoBitrate());
         setVideoStabilizationMode(source.getVideoStabilizationMode());
         setMirrorFrontCamera(source.isMirrorFrontCamera());
+        setRecorderAspectRatioExplicit(source.isRecorderAspectRatioExplicit());
+    }
+
+    /**
+     * True only when the app itself asked for an aspect ratio (start() with aspectRatio, or
+     * setAspectRatio). The "4:3" start() default does not count, so apps that never chose a ratio
+     * keep the recorder's own default.
+     */
+    public boolean isRecorderAspectRatioExplicit() {
+        return recorderAspectRatioExplicit;
+    }
+
+    public void setRecorderAspectRatioExplicit(boolean recorderAspectRatioExplicit) {
+        this.recorderAspectRatioExplicit = recorderAspectRatioExplicit;
     }
 
     public void copyCaptureResolutionFrom(CameraSessionConfiguration source) {

@@ -1334,6 +1334,8 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
         final boolean includeSafeAreaInsets = Boolean.TRUE.equals(call.getBoolean("includeSafeAreaInsets", false));
         this.lastIncludeSafeAreaInsets = includeSafeAreaInsets;
         final String aspectRatio = call.getString("aspectRatio", "4:3");
+        // The "4:3" above is only the preview default. The recorder is forced to a ratio only when the app passed one.
+        final boolean aspectRatioExplicit = call.getString("aspectRatio") != null;
         final String aspectMode = call.getString("aspectMode", "contain");
         final String gridMode = call.getString("gridMode", "none");
         final String positioning = call.getString("positioning", "top");
@@ -1678,6 +1680,7 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
                     videoQuality
                 );
                 config.setTargetZoom(finalTargetZoom);
+                config.setRecorderAspectRatioExplicit(aspectRatioExplicit);
                 config.setCentered(isCentered);
                 config.setEnablePhysicalDeviceSelection(enablePhysicalDeviceSelection);
                 config.setCaptureResolution(captureResolutionWidth, captureResolutionHeight);
