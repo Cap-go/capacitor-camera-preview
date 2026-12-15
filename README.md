@@ -263,7 +263,8 @@ Values are clockwise degrees: `0` is portrait upright, `90` is landscape with th
 ```ts
 import { CameraPreview } from '@capgo/camera-preview';
 
-await CameraPreview.start({ position: 'rear', toBack: true });
+// enableVideoMode is required on Android for startRecordVideo(), photo capture keeps working.
+await CameraPreview.start({ position: 'rear', toBack: true, enableVideoMode: true });
 
 // Always write a landscape photo, even when the app UI is locked to portrait.
 const photo = await CameraPreview.capture({ quality: 90, rotation: 90 });
