@@ -168,6 +168,8 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
     private ImageAnalysis barcodeAnalysis;
     private BarcodeScanner barcodeScanner;
     private VideoCapture<Recorder> videoCapture;
+    private QualitySelector videoQualitySelector;
+    private boolean recorderAspectRatioForced = false;
     private Recording currentRecording;
     private File currentVideoFile;
     private VideoRecordingCallback currentVideoCallback;
@@ -1176,27 +1178,10 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                             break;
                     }
 
-                    Recorder.Builder recorderBuilder = new Recorder.Builder().setQualitySelector(qualitySelector);
+                    videoQualitySelector = qualitySelector;
                     Integer recorderAspectRatio = SessionAspectRatio.cameraXRatio(sessionConfig.getAspectRatio());
-                    if (recorderAspectRatio != null) {
-                        recorderBuilder.setAspectRatio(recorderAspectRatio);
-                    }
-                    String videoCodec = sessionConfig.getVideoCodec() != null ? sessionConfig.getVideoCodec() : "avc1";
-                    if ("hvc1".equalsIgnoreCase(videoCodec)) {
-                        recorderBuilder.setVideoCapabilitiesSource(Recorder.VIDEO_CAPABILITIES_SOURCE_CODEC_CAPABILITIES);
-                    }
-                    Integer videoBitrate = sessionConfig.getVideoBitrate();
-                    if (videoBitrate != null && videoBitrate > 0) {
-                        recorderBuilder.setTargetVideoEncodingBitRate(videoBitrate);
-                    }
-                    Recorder recorder = recorderBuilder.build();
-                    VideoCapture.Builder<Recorder> videoCaptureBuilder = new VideoCapture.Builder<>(recorder);
-                    videoCaptureBuilder = applyTargetFpsToVideoCaptureBuilder(videoCaptureBuilder);
-                    videoCaptureBuilder.setVideoStabilizationEnabled(isVideoStabilizationEnabledForSession());
-                    videoCaptureBuilder.setMirrorMode(
-                        sessionConfig.isMirrorFrontCamera() ? MirrorMode.MIRROR_MODE_ON_FRONT_ONLY : MirrorMode.MIRROR_MODE_OFF
-                    );
-                    videoCapture = videoCaptureBuilder.build();
+                    videoCapture = buildVideoCapture(qualitySelector, recorderAspectRatio);
+                    recorderAspectRatioForced = recorderAspectRatio != null;
                 }
 
                 Integer exposureCompensationIndexToRestore = null;
@@ -1225,7 +1210,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                 preview.setSurfaceProvider(previewView.getSurfaceProvider());
 
                 try {
-                    bindConfiguredUseCases(bindingPlan, preview);
+                    bindConfiguredUseCasesWithRecorderFallback(bindingPlan, preview);
                 } catch (Exception initialBindError) {
                     if (!bindingPlan.usesPhysicalSelection) {
                         throw initialBindError;
@@ -1242,7 +1227,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                     bindingPlan = buildLogicalFallbackPlan(sessionConfig, bindingPlan);
                     currentCameraSelector = bindingPlan.selector;
                     cameraProvider.unbindAll();
-                    bindConfiguredUseCases(bindingPlan, preview);
+                    bindConfiguredUseCasesWithRecorderFallback(bindingPlan, preview);
                 }
 
                 restoreCameraControlStateAfterRebind(exposureCompensationIndexToRestore);
@@ -1831,6 +1816,56 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
             mirrorFrontCamera,
             shouldMirrorFrontCamera(mirrorFrontCamera)
         );
+    }
+
+    private VideoCapture<Recorder> buildVideoCapture(QualitySelector qualitySelector, Integer recorderAspectRatio) {
+        Recorder.Builder recorderBuilder = new Recorder.Builder().setQualitySelector(qualitySelector);
+        if (recorderAspectRatio != null) {
+            recorderBuilder.setAspectRatio(recorderAspectRatio);
+        }
+        String videoCodec = sessionConfig.getVideoCodec() != null ? sessionConfig.getVideoCodec() : "avc1";
+        if ("hvc1".equalsIgnoreCase(videoCodec)) {
+            recorderBuilder.setVideoCapabilitiesSource(Recorder.VIDEO_CAPABILITIES_SOURCE_CODEC_CAPABILITIES);
+        }
+        Integer videoBitrate = sessionConfig.getVideoBitrate();
+        if (videoBitrate != null && videoBitrate > 0) {
+            recorderBuilder.setTargetVideoEncodingBitRate(videoBitrate);
+        }
+        Recorder recorder = recorderBuilder.build();
+        VideoCapture.Builder<Recorder> videoCaptureBuilder = new VideoCapture.Builder<>(recorder);
+        videoCaptureBuilder = applyTargetFpsToVideoCaptureBuilder(videoCaptureBuilder);
+        videoCaptureBuilder.setVideoStabilizationEnabled(isVideoStabilizationEnabledForSession());
+        videoCaptureBuilder.setMirrorMode(
+            sessionConfig.isMirrorFrontCamera() ? MirrorMode.MIRROR_MODE_ON_FRONT_ONLY : MirrorMode.MIRROR_MODE_OFF
+        );
+        return videoCaptureBuilder.build();
+    }
+
+    /**
+     * Binds the configured use cases. If the recorder was built with a forced session aspect ratio
+     * and binding fails (for example no video size matches that ratio at the selected quality),
+     * rebuilds VideoCapture without the ratio and binds again so the camera still starts.
+     * Trade-off: the unset ratio lets CameraX pick its default (often 16:9) video size on that device.
+     */
+    private void bindConfiguredUseCasesWithRecorderFallback(CameraBindingPlan bindingPlan, Preview preview) {
+        try {
+            bindConfiguredUseCases(bindingPlan, preview);
+        } catch (RuntimeException bindError) {
+            if (!sessionConfig.isVideoModeEnabled() || videoCapture == null || !recorderAspectRatioForced || videoQualitySelector == null) {
+                throw bindError;
+            }
+            Log.w(
+                TAG,
+                "bindConfiguredUseCases: Binding failed with recorder aspect ratio " +
+                    sessionConfig.getAspectRatio() +
+                    "; rebuilding VideoCapture without a forced ratio (video may use the device default ratio)",
+                bindError
+            );
+            cameraProvider.unbindAll();
+            videoCapture = buildVideoCapture(videoQualitySelector, null);
+            recorderAspectRatioForced = false;
+            bindConfiguredUseCases(bindingPlan, preview);
+        }
     }
 
     private void bindConfiguredUseCases(CameraBindingPlan bindingPlan, Preview preview) {
