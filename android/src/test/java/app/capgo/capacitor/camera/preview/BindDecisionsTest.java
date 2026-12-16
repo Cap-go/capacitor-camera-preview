@@ -62,4 +62,27 @@ public class BindDecisionsTest {
         assertTrue(BindDecisions.needsBarcodeAnalysis(false, true, false, false));
         assertFalse(BindDecisions.needsBarcodeAnalysis(false, false, true, true));
     }
+
+    @Test
+    public void recorderChange_restoresForcedRatioBeforeTheForcedNoViewPortAttempt() {
+        List<BindAttempt> attempts = BindDecisions.bindAttempts(true, true);
+        boolean forced = true;
+        for (int i = 0; i < attempts.size(); i++) {
+            BindAttempt attempt = attempts.get(i);
+            if (i > 0) {
+                BindDecisions.RecorderChange change = BindDecisions.recorderChangeFor(attempt, forced);
+                if (change == BindDecisions.RecorderChange.DROP_RATIO) forced = false;
+                if (change == BindDecisions.RecorderChange.RESTORE_RATIO) forced = true;
+            }
+            assertEquals("recorder state for " + attempt, attempt.forceRecorderRatio, forced);
+        }
+        assertEquals(BindDecisions.RecorderChange.RESTORE_RATIO, BindDecisions.recorderChangeFor(new BindAttempt(false, true), false));
+    }
+
+    @Test
+    public void recorderChange_keepsRecorderWhenStateAlreadyMatches() {
+        assertEquals(BindDecisions.RecorderChange.KEEP, BindDecisions.recorderChangeFor(new BindAttempt(false, true), true));
+        assertEquals(BindDecisions.RecorderChange.KEEP, BindDecisions.recorderChangeFor(new BindAttempt(false, false), false));
+        assertEquals(BindDecisions.RecorderChange.DROP_RATIO, BindDecisions.recorderChangeFor(new BindAttempt(true, false), true));
+    }
 }

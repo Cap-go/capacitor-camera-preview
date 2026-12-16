@@ -1860,7 +1860,8 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
      * Binds the configured use cases, walking the attempts from {@link BindDecisions#bindAttempts}. The recorder was built with a
      * forced session aspect ratio; if binding fails (for example no video size matches that ratio at the selected quality) the
      * shared ViewPort crop is kept first by rebuilding VideoCapture without the ratio and binding again with the ViewPort, and
-     * only then is the ViewPort dropped. Trade-off: the unset ratio lets CameraX pick its default (often 16:9) video size.
+     * only then is the ViewPort dropped, first with the forced ratio rebuilt and then without it. Trade-off: the unset ratio lets
+     * CameraX pick its default (often 16:9) video size.
      */
     private void bindConfiguredUseCasesWithRecorderFallback(CameraBindingPlan bindingPlan, Preview preview) {
         int rotation =
@@ -1871,6 +1872,10 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         boolean forcedRecorderRebuildable =
             sessionConfig.isVideoModeEnabled() && videoCapture != null && recorderAspectRatioForced && videoQualitySelector != null;
         List<BindDecisions.BindAttempt> attempts = BindDecisions.bindAttempts(viewPort != null, forcedRecorderRebuildable);
+        // Saved before any attempt drops it, so a later forced attempt (forced without ViewPort) can put the ratio back.
+        Integer forcedRecorderRatio = forcedRecorderRebuildable
+            ? SessionAspectRatio.recorderRatio(sessionConfig.getAspectRatio(), sessionConfig.isRecorderAspectRatioExplicit())
+            : null;
 
         RuntimeException lastError = null;
         for (int i = 0; i < attempts.size(); i++) {
@@ -1882,9 +1887,19 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                     lastError
                 );
                 cameraProvider.unbindAll();
-                if (!attempt.forceRecorderRatio && recorderAspectRatioForced) {
-                    videoCapture = buildVideoCapture(videoQualitySelector, null);
-                    recorderAspectRatioForced = false;
+                switch (BindDecisions.recorderChangeFor(attempt, recorderAspectRatioForced)) {
+                    case DROP_RATIO:
+                        videoCapture = buildVideoCapture(videoQualitySelector, null);
+                        recorderAspectRatioForced = false;
+                        break;
+                    case RESTORE_RATIO:
+                        if (forcedRecorderRatio != null) {
+                            videoCapture = buildVideoCapture(videoQualitySelector, forcedRecorderRatio);
+                            recorderAspectRatioForced = true;
+                        }
+                        break;
+                    default:
+                        break;
                 }
             }
             try {

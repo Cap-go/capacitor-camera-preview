@@ -56,6 +56,24 @@ final class BindDecisions {
         return Collections.unmodifiableList(attempts);
     }
 
+    /** How the recorder must change before a bind attempt. */
+    enum RecorderChange {
+        KEEP,
+        DROP_RATIO,
+        RESTORE_RATIO
+    }
+
+    /**
+     * What to do with the recorder before running {@code attempt}, given whether it is currently built with the forced ratio.
+     * The unforced ViewPort attempt drops the ratio, so the following forced attempt without the ViewPort has to restore it,
+     * otherwise the last two attempts both run with the unforced recorder.
+     */
+    static RecorderChange recorderChangeFor(BindAttempt attempt, boolean recorderCurrentlyForced) {
+        if (attempt.forceRecorderRatio && !recorderCurrentlyForced) return RecorderChange.RESTORE_RATIO;
+        if (!attempt.forceRecorderRatio && recorderCurrentlyForced) return RecorderChange.DROP_RATIO;
+        return RecorderChange.KEEP;
+    }
+
     /**
      * Whether bindCameraUseCases must create (and bind) the barcode ImageAnalysis. Without video mode it follows the session
      * flag. In video mode the analysis is only added on demand by startBarcodeScanner, so a rebind has to restore it for a
