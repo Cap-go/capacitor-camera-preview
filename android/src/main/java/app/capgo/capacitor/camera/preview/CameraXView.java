@@ -168,6 +168,8 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
     private ImageAnalysis barcodeAnalysis;
     private BarcodeScanner barcodeScanner;
     private VideoCapture<Recorder> videoCapture;
+    private QualitySelector videoQualitySelector;
+    private boolean recorderAspectRatioForced = false;
     private Recording currentRecording;
     private File currentVideoFile;
     private VideoRecordingCallback currentVideoCallback;
@@ -1091,6 +1093,18 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                     return;
                 }
 
+                // Decide whether to defer before touching any use case reference. While a recording or
+                // photo capture is active the bound use cases must stay as they are, otherwise
+                // captureSample() would reach an unbound ImageCapture until the deferred rebind runs.
+                synchronized (captureLock) {
+                    if (shouldDeferViewportRebind()) {
+                        pendingViewportRebind = true;
+                        return;
+                    }
+                    viewportRebindInFlight = true;
+                    acquiredRebindGuard = true;
+                }
+
                 Log.d(
                     TAG,
                     "Building camera selector with deviceId: " +
@@ -1125,9 +1139,17 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                 sampleImageCapture = imageCapture;
                 barcodeAnalysis = null;
 
-                if (!sessionConfig.isVideoModeEnabled() && sessionConfig.isBarcodeScannerEnabled()) {
+                boolean barcodeScannerReady = barcodeScanner != null && cameraExecutor != null;
+                if (
+                    BindDecisions.needsBarcodeAnalysis(
+                        sessionConfig.isVideoModeEnabled(),
+                        sessionConfig.isBarcodeScannerEnabled(),
+                        isBarcodeScannerActive,
+                        barcodeScannerReady
+                    )
+                ) {
                     barcodeAnalysis = createBarcodeAnalysisUseCase();
-                    if (isBarcodeScannerActive && barcodeScanner != null && cameraExecutor != null) {
+                    if (isBarcodeScannerActive && barcodeScannerReady) {
                         barcodeAnalysis.setAnalyzer(cameraExecutor, this::analyzeBarcodeImage);
                     }
                 }
@@ -1176,23 +1198,13 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                             break;
                     }
 
-                    Recorder.Builder recorderBuilder = new Recorder.Builder().setQualitySelector(qualitySelector);
-                    String videoCodec = sessionConfig.getVideoCodec() != null ? sessionConfig.getVideoCodec() : "avc1";
-                    if ("hvc1".equalsIgnoreCase(videoCodec)) {
-                        recorderBuilder.setVideoCapabilitiesSource(Recorder.VIDEO_CAPABILITIES_SOURCE_CODEC_CAPABILITIES);
-                    }
-                    Integer videoBitrate = sessionConfig.getVideoBitrate();
-                    if (videoBitrate != null && videoBitrate > 0) {
-                        recorderBuilder.setTargetVideoEncodingBitRate(videoBitrate);
-                    }
-                    Recorder recorder = recorderBuilder.build();
-                    VideoCapture.Builder<Recorder> videoCaptureBuilder = new VideoCapture.Builder<>(recorder);
-                    videoCaptureBuilder = applyTargetFpsToVideoCaptureBuilder(videoCaptureBuilder);
-                    videoCaptureBuilder.setVideoStabilizationEnabled(isVideoStabilizationEnabledForSession());
-                    videoCaptureBuilder.setMirrorMode(
-                        sessionConfig.isMirrorFrontCamera() ? MirrorMode.MIRROR_MODE_ON_FRONT_ONLY : MirrorMode.MIRROR_MODE_OFF
+                    videoQualitySelector = qualitySelector;
+                    Integer recorderAspectRatio = SessionAspectRatio.recorderRatio(
+                        sessionConfig.getAspectRatio(),
+                        sessionConfig.isRecorderAspectRatioExplicit()
                     );
-                    videoCapture = videoCaptureBuilder.build();
+                    videoCapture = buildVideoCapture(qualitySelector, recorderAspectRatio);
+                    recorderAspectRatioForced = recorderAspectRatio != null;
                 }
 
                 Integer exposureCompensationIndexToRestore = null;
@@ -1204,15 +1216,6 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                     }
                 }
 
-                synchronized (captureLock) {
-                    if (shouldDeferViewportRebind()) {
-                        pendingViewportRebind = true;
-                        return;
-                    }
-                    viewportRebindInFlight = true;
-                    acquiredRebindGuard = true;
-                }
-
                 // Unbind any existing use cases and bind new ones
                 cameraProvider.unbindAll();
 
@@ -1221,7 +1224,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                 preview.setSurfaceProvider(previewView.getSurfaceProvider());
 
                 try {
-                    bindConfiguredUseCases(bindingPlan, preview);
+                    bindConfiguredUseCasesWithRecorderFallback(bindingPlan, preview);
                 } catch (Exception initialBindError) {
                     if (!bindingPlan.usesPhysicalSelection) {
                         throw initialBindError;
@@ -1238,7 +1241,8 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                     bindingPlan = buildLogicalFallbackPlan(sessionConfig, bindingPlan);
                     currentCameraSelector = bindingPlan.selector;
                     cameraProvider.unbindAll();
-                    bindConfiguredUseCases(bindingPlan, preview);
+                    restoreExplicitRecorderAspectRatio();
+                    bindConfiguredUseCasesWithRecorderFallback(bindingPlan, preview);
                 }
 
                 restoreCameraControlStateAfterRebind(exposureCompensationIndexToRestore);
@@ -1829,55 +1833,145 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         );
     }
 
-    private void bindConfiguredUseCases(CameraBindingPlan bindingPlan, Preview preview) {
+    private VideoCapture<Recorder> buildVideoCapture(QualitySelector qualitySelector, Integer recorderAspectRatio) {
+        Recorder.Builder recorderBuilder = new Recorder.Builder().setQualitySelector(qualitySelector);
+        if (recorderAspectRatio != null) {
+            recorderBuilder.setAspectRatio(recorderAspectRatio);
+        }
+        String videoCodec = sessionConfig.getVideoCodec() != null ? sessionConfig.getVideoCodec() : "avc1";
+        if ("hvc1".equalsIgnoreCase(videoCodec)) {
+            recorderBuilder.setVideoCapabilitiesSource(Recorder.VIDEO_CAPABILITIES_SOURCE_CODEC_CAPABILITIES);
+        }
+        Integer videoBitrate = sessionConfig.getVideoBitrate();
+        if (videoBitrate != null && videoBitrate > 0) {
+            recorderBuilder.setTargetVideoEncodingBitRate(videoBitrate);
+        }
+        Recorder recorder = recorderBuilder.build();
+        VideoCapture.Builder<Recorder> videoCaptureBuilder = new VideoCapture.Builder<>(recorder);
+        videoCaptureBuilder = applyTargetFpsToVideoCaptureBuilder(videoCaptureBuilder);
+        videoCaptureBuilder.setVideoStabilizationEnabled(isVideoStabilizationEnabledForSession());
+        videoCaptureBuilder.setMirrorMode(
+            sessionConfig.isMirrorFrontCamera() ? MirrorMode.MIRROR_MODE_ON_FRONT_ONLY : MirrorMode.MIRROR_MODE_OFF
+        );
+        return videoCaptureBuilder.build();
+    }
+
+    /**
+     * Binds the configured use cases, walking the attempts from {@link BindDecisions#bindAttempts}. The recorder was built with a
+     * forced session aspect ratio; if binding fails (for example no video size matches that ratio at the selected quality) the
+     * shared ViewPort crop is kept first by rebuilding VideoCapture without the ratio and binding again with the ViewPort, and
+     * only then is the ViewPort dropped, first with the forced ratio rebuilt and then without it. Trade-off: the unset ratio lets
+     * CameraX pick its default (often 16:9) video size.
+     */
+    private void bindConfiguredUseCasesWithRecorderFallback(CameraBindingPlan bindingPlan, Preview preview) {
         int rotation =
             previewView != null && previewView.getDisplay() != null
                 ? previewView.getDisplay().getRotation()
                 : android.view.Surface.ROTATION_0;
         ViewPort viewPort = buildViewPort(rotation);
+        boolean forcedRecorderRebuildable =
+            sessionConfig.isVideoModeEnabled() && videoCapture != null && recorderAspectRatioForced && videoQualitySelector != null;
+        List<BindDecisions.BindAttempt> attempts = BindDecisions.bindAttempts(viewPort != null, forcedRecorderRebuildable);
+        // Saved before any attempt drops it, so a later forced attempt (forced without ViewPort) can put the ratio back.
+        Integer forcedRecorderRatio = forcedRecorderRebuildable
+            ? SessionAspectRatio.recorderRatio(sessionConfig.getAspectRatio(), sessionConfig.isRecorderAspectRatioExplicit())
+            : null;
 
+        RuntimeException lastError = null;
+        for (int i = 0; i < attempts.size(); i++) {
+            BindDecisions.BindAttempt attempt = attempts.get(i);
+            if (i > 0) {
+                Log.w(
+                    TAG,
+                    "bindConfiguredUseCases: Binding failed; retrying with " + attempt + " (video may use the device default ratio)",
+                    lastError
+                );
+                cameraProvider.unbindAll();
+                switch (BindDecisions.recorderChangeFor(attempt, recorderAspectRatioForced)) {
+                    case DROP_RATIO:
+                        videoCapture = buildVideoCapture(videoQualitySelector, null);
+                        recorderAspectRatioForced = false;
+                        break;
+                    case RESTORE_RATIO:
+                        if (forcedRecorderRatio != null) {
+                            videoCapture = buildVideoCapture(videoQualitySelector, forcedRecorderRatio);
+                            recorderAspectRatioForced = true;
+                        }
+                        break;
+                    default:
+                        break;
+                }
+            }
+            try {
+                bindUseCaseGroup(bindingPlan, preview, attempt.useViewPort ? viewPort : null, viewPort == null);
+                lastError = null;
+                break;
+            } catch (RuntimeException bindError) {
+                lastError = bindError;
+            }
+        }
+        if (lastError != null) {
+            throw lastError;
+        }
+        finishBinding(bindingPlan);
+    }
+
+    /**
+     * The recorder fallback above drops the forced ratio when the physical lens binding fails.
+     * Before the logical camera retry, put the app's explicit ratio back so that retry still
+     * records at it (the retry has its own recorder fallback if the ratio does not fit there either).
+     */
+    private void restoreExplicitRecorderAspectRatio() {
+        if (!sessionConfig.isVideoModeEnabled() || videoQualitySelector == null || recorderAspectRatioForced) {
+            return;
+        }
+        Integer explicitRatio = SessionAspectRatio.recorderRatio(
+            sessionConfig.getAspectRatio(),
+            sessionConfig.isRecorderAspectRatioExplicit()
+        );
+        if (explicitRatio == null) {
+            return;
+        }
+        videoCapture = buildVideoCapture(videoQualitySelector, explicitRatio);
+        recorderAspectRatioForced = true;
+    }
+
+    private void bindUseCaseGroup(CameraBindingPlan bindingPlan, Preview preview, ViewPort viewPort, boolean viewPortUnavailable) {
+        boolean withVideo = sessionConfig.isVideoModeEnabled() && videoCapture != null;
         if (viewPort != null) {
             UseCaseGroup.Builder groupBuilder = new UseCaseGroup.Builder()
                 .setViewPort(viewPort)
                 .addUseCase(preview)
                 .addUseCase(imageCapture);
-            if (sessionConfig.isVideoModeEnabled() && videoCapture != null) {
+            if (withVideo) {
                 groupBuilder.addUseCase(videoCapture);
             }
+            camera = cameraProvider.bindToLifecycle(this, bindingPlan.selector, groupBuilder.build());
+            viewportCropEnabled = true;
+            pendingViewportRebind = false;
+            Log.d(TAG, "bindConfiguredUseCases: Bound use cases with shared ViewPort");
+            return;
+        }
 
-            try {
-                camera = cameraProvider.bindToLifecycle(this, bindingPlan.selector, groupBuilder.build());
-                viewportCropEnabled = true;
-                pendingViewportRebind = false;
-                Log.d(TAG, "bindConfiguredUseCases: Bound use cases with shared ViewPort");
-            } catch (Exception viewportGroupError) {
-                Log.w(TAG, "bindConfiguredUseCases: ViewPort group binding failed; retrying without ViewPort", viewportGroupError);
-                cameraProvider.unbindAll();
-                viewportCropEnabled = false;
-                viewportBoundSize = null;
-                pendingViewportRebind = false;
-                if (sessionConfig.isVideoModeEnabled() && videoCapture != null) {
-                    camera = cameraProvider.bindToLifecycle(this, bindingPlan.selector, preview, imageCapture, videoCapture);
-                } else {
-                    camera = cameraProvider.bindToLifecycle(this, bindingPlan.selector, preview, imageCapture);
-                }
-            }
-        } else {
-            viewportCropEnabled = false;
-            viewportBoundSize = null;
+        viewportCropEnabled = false;
+        viewportBoundSize = null;
+        if (viewPortUnavailable) {
             pendingViewportRebind = true;
             scheduleViewportRebindWhenLayoutReady();
             Log.w(TAG, "bindConfiguredUseCases: ViewPort unavailable, falling back to legacy binding without viewport crop");
-
-            if (sessionConfig.isVideoModeEnabled() && videoCapture != null) {
-                camera = cameraProvider.bindToLifecycle(this, bindingPlan.selector, preview, imageCapture, videoCapture);
-            } else {
-                camera = cameraProvider.bindToLifecycle(this, bindingPlan.selector, preview, imageCapture);
-            }
+        } else {
+            pendingViewportRebind = false;
         }
+        if (withVideo) {
+            camera = cameraProvider.bindToLifecycle(this, bindingPlan.selector, preview, imageCapture, videoCapture);
+        } else {
+            camera = cameraProvider.bindToLifecycle(this, bindingPlan.selector, preview, imageCapture);
+        }
+    }
 
+    private void finishBinding(CameraBindingPlan bindingPlan) {
         if (barcodeAnalysis != null) {
-            cameraProvider.bindToLifecycle(this, bindingPlan.selector, barcodeAnalysis);
+            bindBarcodeAnalysis(bindingPlan);
         }
 
         CameraInfo cameraInfo = camera.getCameraInfo();
@@ -1894,6 +1988,29 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                 ", physicalCameraId=" +
                 currentPhysicalDeviceId
         );
+    }
+
+    /**
+     * Binds the barcode analysis next to the already bound use cases. In video mode a combination the device cannot run is
+     * reported through the scanner callback and the scanner is marked inactive, the rest of the session stays bound as is.
+     */
+    private void bindBarcodeAnalysis(CameraBindingPlan bindingPlan) {
+        try {
+            cameraProvider.bindToLifecycle(this, bindingPlan.selector, barcodeAnalysis);
+            Log.d(TAG, "bindBarcodeAnalysis: Barcode analysis bound (videoMode=" + sessionConfig.isVideoModeEnabled() + ")");
+        } catch (RuntimeException analysisError) {
+            if (!sessionConfig.isVideoModeEnabled()) {
+                throw analysisError;
+            }
+            Log.w(TAG, "bindBarcodeAnalysis: Barcode analysis cannot be bound together with VideoCapture", analysisError);
+            boolean wasActive = isBarcodeScannerActive;
+            stopBarcodeScannerInternal(true);
+            if (wasActive && listener != null) {
+                listener.onBarcodeScanError(
+                    "Barcode scanning stopped: it cannot run together with video mode on this device (" + analysisError.getMessage() + ")"
+                );
+            }
+        }
     }
 
     public void startBarcodeScanner(List<String> formats, int detectionIntervalMs, BarcodeScannerStartCallback callback) {
@@ -4669,6 +4786,28 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
 
         // Don't restart camera if aspect ratio hasn't changed and no position specified
         if (aspectRatio != null && aspectRatio.equals(currentAspectRatio) && x == null && y == null) {
+            // The ratio may only be the start() default. An explicit request for that same ratio
+            // still has to force the recorder, so flip the flag and rebuild video without touching
+            // the preview layout or position.
+            boolean rebuildRecorder = SessionAspectRatio.unchangedRatioNeedsRecorderRebuild(
+                sessionConfig.isVideoModeEnabled(),
+                sessionConfig.isRecorderAspectRatioExplicit()
+            );
+            sessionConfig.setRecorderAspectRatioExplicit(true);
+            if (rebuildRecorder && isRunning && previewContainer != null) {
+                Log.d(TAG, "Aspect ratio unchanged but now explicit, rebuilding the video recorder at " + aspectRatio);
+                runGeometryOnMainThread(() -> {
+                    if (!isRunning || previewContainer == null) {
+                        if (callback != null) callback.run();
+                        return;
+                    }
+                    bindCameraUseCases();
+                    if (callback != null) {
+                        previewContainer.post(callback);
+                    }
+                });
+                return;
+            }
             Log.d(TAG, "Aspect ratio unchanged and no position specified, skipping");
             if (callback != null) callback.run();
             return;
@@ -4703,6 +4842,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         );
         copyMutableSessionConfigState(previousConfig, sessionConfig);
         sessionConfig.setCentered(true);
+        sessionConfig.setRecorderAspectRatioExplicit(true);
 
         // Update layout and rebind camera with new aspect ratio
         if (isRunning && previewContainer != null) {
