@@ -467,6 +467,13 @@ export interface CameraPreviewOptions {
    */
   mirrorFrontCamera?: boolean;
   /**
+   * Explicit clockwise rotation for the recorded video file in degrees. Bypasses the native
+   * accelerometer resolver for this recording. Same semantics as `rotation` on `capture()`.
+   * Ignored on web (browser handles orientation from the `MediaStream`).
+   * @platform android, ios
+   */
+  rotation?: CaptureRotationDegrees;
+  /**
    * Starts barcode scanning together with the camera preview.
    * Set to `true` or pass options to scan all supported formats.
    * Omit this option to keep barcode scanning disabled at startup.
@@ -555,6 +562,15 @@ export interface CameraPreviewPictureOptions {
    * @since 8.13.0
    */
   orientation?: 'preview' | 'device';
+  /**
+   * Explicit clockwise rotation for the output file in degrees. On Android and iOS, bypasses `orientation` and the
+   * accelerometer resolver (`90` is landscape with the device top edge to the left, `-90` with the top edge to the
+   * right). On web, does not interpret device pose: it rotates the captured `MediaStream` frame clockwise in a canvas
+   * (for example `rotation: 90` maps an upright 640x480 frame to 480x640). Web output may not match native capture for
+   * the same physical hold.
+   * @platform android, ios, web
+   */
+  rotation?: CaptureRotationDegrees;
 }
 
 /** Represents EXIF data extracted from an image. */
@@ -563,6 +579,17 @@ export interface ExifData {
 }
 
 export type PictureFormat = 'jpeg' | 'png';
+
+/**
+ * Clockwise rotation in degrees for capture output.
+ * On Android and iOS, values match accelerometer resolver poses and write media upright for that device hold:
+ * `0` portrait upright, `90` top edge to the left, `-90` top edge to the right, `180` upside-down portrait.
+ * On Android, `0` maps to `Surface.ROTATION_0` (natural device orientation). When set on a call, the orientation
+ * resolver is bypassed on native platforms.
+ * On web (`capture()` only), the same numbers apply clockwise rotation to the browser `MediaStream` frame in a canvas.
+ * Web does not map poses from the device; it cannot guarantee the same upright file as native capture.
+ */
+export type CaptureRotationDegrees = 0 | 90 | -90 | 180;
 
 /** Defines a standard picture size with width and height. */
 export interface PictureSize {
@@ -857,7 +884,7 @@ export interface CameraPreviewPlugin {
   /**
    * Starts recording a video.
    *
-   * Supports `frameRate`, `videoCodec`, `videoBitrate`, `videoStabilizationMode`, `maxDuration`, `maxFileSize`, `disableAudio`, `allowHapticsAndSystemSoundsDuringRecording`, and `mirrorFrontCamera` on each call.
+   * Supports `frameRate`, `videoCodec`, `videoBitrate`, `videoStabilizationMode`, `maxDuration`, `maxFileSize`, `disableAudio`, `allowHapticsAndSystemSoundsDuringRecording`, `mirrorFrontCamera`, and `rotation` on each call.
    *
    * @param {CameraPreviewOptions} options - The options for video recording.
    * @returns {Promise<void>} A promise that resolves when video recording starts.

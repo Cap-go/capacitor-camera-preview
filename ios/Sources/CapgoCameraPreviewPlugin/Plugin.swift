@@ -1457,6 +1457,11 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
         guard rejectUnlessCameraRunning(call) else {
             return
         }
+        let captureRotationDegrees = CaptureRotation.parseDegrees(from: call)
+        if CaptureRotation.isInvalidSentinel(captureRotationDegrees) {
+            call.reject(CaptureRotation.invalidRotationMessage)
+            return
+        }
         let withExifLocation = call.getBool("withExifLocation", false)
         print("[CameraPreview] capture called, withExifLocation: \(withExifLocation)")
 
@@ -1545,6 +1550,7 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
         let photoQualityPrioritization = call.getString("photoQualityPrioritization", "speed")
         let mirrorFrontCamera = call.getBool("mirrorFrontCamera", false) ?? false
         let captureOrientation = call.getString("orientation", CaptureOrientationResolver.orientationDevice)
+        let captureRotationDegrees = CaptureRotation.parseDegrees(from: call)
 
         print("[CameraPreview] Raw parameter values - width: \(String(describing: width)), height: \(String(describing: height))")
 
@@ -1569,7 +1575,7 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
         let gpsForThisCapture = (withExifLocation ?? false) ? self.currentLocation : nil
         let locationForExif = (withExifLocation ?? false) ? self.currentLocation : nil
         let storeToFile = self.storeToFile
-        self.cameraController.captureImage(width: width, height: height, quality: quality, gpsLocation: gpsForThisCapture, embedTimestamp: embedTimestamp, embedLocation: effectiveEmbedLocation, photoQualityPrioritization: photoQualityPrioritization, captureOrientationMode: captureOrientation) { (image, originalPhotoData, _, error) in
+        self.cameraController.captureImage(width: width, height: height, quality: quality, gpsLocation: gpsForThisCapture, embedTimestamp: embedTimestamp, embedLocation: effectiveEmbedLocation, photoQualityPrioritization: photoQualityPrioritization, captureOrientationMode: captureOrientation, captureRotationDegrees: captureRotationDegrees) { (image, originalPhotoData, _, error) in
             print("[CameraPreview] captureImage callback received")
             CapturePhotoProcessingQueue.async {
                 print("[CameraPreview] Processing capture on background queue (isMain=\(Thread.isMainThread))")
@@ -1928,6 +1934,12 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
     }
 
     @objc func startRecordVideo(_ call: CAPPluginCall) {
+        // Validate rotation first so a rejected call leaves codec, bitrate and stabilization untouched.
+        let recordingRotationDegrees = CaptureRotation.parseDegrees(from: call)
+        if CaptureRotation.isInvalidSentinel(recordingRotationDegrees) {
+            call.reject(CaptureRotation.invalidRotationMessage)
+            return
+        }
         let maxDuration = call.getFloat("maxDuration")
         let maxFileSize = call.getInt("maxFileSize")
         if let videoCodec = call.getString("videoCodec") {
@@ -1963,7 +1975,8 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
                 maxDuration: maxDuration,
                 maxFileSize: maxFileSize,
                 allowHapticsAndSystemSoundsDuringRecording: allowHapticsAndSystemSoundsDuringRecording,
-                mirrorFrontCamera: mirrorFrontCamera
+                mirrorFrontCamera: mirrorFrontCamera,
+                rotationDegrees: recordingRotationDegrees
             )
             call.resolve()
         } catch {
