@@ -4,9 +4,10 @@ import Foundation
 import UIKit
 
 /// Maps app-provided capture rotation degrees to `AVCaptureVideoOrientation`.
-/// Values match `PhysicalOrientationResolver` when the device is held in that pose:
-/// `0` portrait upright, `90` landscape with top edge to the left (`.landscapeLeft`),
-/// `-90` landscape with top edge to the right (`.landscapeRight`), `180` upside-down portrait.
+/// Values match documented capture poses in the plugin API:
+/// `0` portrait upright, `90` top edge to the left (`.landscapeRight`),
+/// `-90` top edge to the right (`.landscapeLeft`), `180` upside-down portrait.
+/// `AVCaptureVideoOrientation` names the video top edge, not `UIDeviceOrientation` landscape names.
 enum CaptureRotation {
     static let invalidRotationMessage = "Invalid rotation: expected 0, 90, -90, or 180"
 
@@ -58,9 +59,9 @@ enum CaptureRotation {
         case 0:
             return .portrait
         case 90:
-            return .landscapeLeft
-        case -90:
             return .landscapeRight
+        case -90:
+            return .landscapeLeft
         case 180:
             return .portraitUpsideDown
         default:

@@ -564,8 +564,9 @@ export interface CameraPreviewPictureOptions {
   orientation?: 'preview' | 'device';
   /**
    * Explicit clockwise rotation for the output file in degrees. Bypasses `orientation` and the
-   * native accelerometer resolver for this capture. Values match resolver poses on Android and iOS:
-   * `90` is landscape with the device top edge to the left, `-90` is landscape with the top edge to the right.
+   * native accelerometer resolver for this capture on Android and iOS (`90` is landscape with the device top edge to
+   * the left, `-90` is landscape with the top edge to the right). On web, applies the same clockwise rotation in
+   * degrees to the captured `MediaStream` frame in a canvas (browser sensor layout; not device accelerometer poses).
    * @platform android, ios, web
    */
   rotation?: CaptureRotationDegrees;
@@ -580,9 +581,11 @@ export type PictureFormat = 'jpeg' | 'png';
 
 /**
  * Clockwise rotation in degrees to write captured media upright in the output file.
- * Matches native accelerometer resolver poses: `0` portrait upright,
+ * On Android and iOS, values match native accelerometer resolver poses: `0` portrait upright,
  * `90` landscape with the device top edge to the left, `-90` landscape with the top edge to the right,
- * `180` upside-down portrait. When set on a call, the orientation resolver is bypassed for that call.
+ * `180` upside-down portrait. On Android, `0` maps to `Surface.ROTATION_0` (natural device orientation).
+ * On web, the same numbers rotate the `MediaStream` frame clockwise in a canvas output.
+ * When set on a call, the orientation resolver is bypassed for that call on native platforms.
  */
 export type CaptureRotationDegrees = 0 | 90 | -90 | 180;
 

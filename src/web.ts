@@ -739,6 +739,7 @@ export class CameraPreviewWeb extends WebPlugin implements CameraPreviewPlugin {
         );
         scratchContext?.drawImage(video, sx, sy, sWidth, sHeight, dx, dy, dWidth, dHeight);
 
+        // Clockwise canvas rotation of the MediaStream frame (see `rotation` JSDoc on `capture()`).
         const outputSize = outputSizeForCaptureRotation(captureWidth, captureHeight, rotation);
         canvas.width = outputSize.width;
         canvas.height = outputSize.height;

@@ -40,8 +40,8 @@ final class CaptureRotationTests: XCTestCase {
 
     func testMapsDegreesToVideoOrientation() {
         XCTAssertEqual(CaptureRotation.toVideoOrientation(0), .portrait)
-        XCTAssertEqual(CaptureRotation.toVideoOrientation(90), .landscapeLeft)
-        XCTAssertEqual(CaptureRotation.toVideoOrientation(-90), .landscapeRight)
+        XCTAssertEqual(CaptureRotation.toVideoOrientation(90), .landscapeRight)
+        XCTAssertEqual(CaptureRotation.toVideoOrientation(-90), .landscapeLeft)
         XCTAssertEqual(CaptureRotation.toVideoOrientation(180), .portraitUpsideDown)
     }
 
@@ -53,7 +53,7 @@ final class CaptureRotationTests: XCTestCase {
                 deviceOrientation: .landscapeLeft,
                 rotationDegrees: -90
             ),
-            .landscapeRight
+            .landscapeLeft
         )
     }
 

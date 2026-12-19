@@ -36,7 +36,7 @@ final class CaptureOrientationResolverTests: XCTestCase {
                 deviceOrientation: .landscapeLeft,
                 rotationDegrees: 90
             ),
-            .landscapeLeft
+            .landscapeRight
         )
     }
 }

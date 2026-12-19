@@ -9,6 +9,8 @@ import org.json.JSONObject;
  * Degrees match {@link PhysicalOrientationResolver} outputs when the device is held in that pose:
  * {@code 0} portrait upright, {@code 90} landscape with top edge to the left ({@link Surface#ROTATION_90}),
  * {@code -90} landscape with top edge to the right ({@link Surface#ROTATION_270}), {@code 180} upside-down portrait.
+ * {@link Surface#ROTATION_0} is relative to the device's natural orientation (portrait on most phones, landscape on
+ * landscape-natural tablets); CameraX applies it the same way as display rotation.
  */
 public final class CaptureRotation {
 
@@ -53,6 +55,11 @@ public final class CaptureRotation {
         return parsed != null && parsed == Integer.MIN_VALUE;
     }
 
+    /**
+     * @param degrees validated {@code 0}, {@code 90}, {@code -90}, or {@code 180}
+     * @return {@link Surface#ROTATION_0} for {@code 0} (natural orientation), {@link Surface#ROTATION_90} for
+     *     {@code 90}, {@link Surface#ROTATION_270} for {@code -90}, {@link Surface#ROTATION_180} for {@code 180}
+     */
     public static int toSurfaceRotation(int degrees) {
         switch (degrees) {
             case 0:
