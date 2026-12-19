@@ -563,10 +563,11 @@ export interface CameraPreviewPictureOptions {
    */
   orientation?: 'preview' | 'device';
   /**
-   * Explicit clockwise rotation for the output file in degrees. Bypasses `orientation` and the
-   * native accelerometer resolver for this capture on Android and iOS (`90` is landscape with the device top edge to
-   * the left, `-90` is landscape with the top edge to the right). On web, applies the same clockwise rotation in
-   * degrees to the captured `MediaStream` frame in a canvas (browser sensor layout; not device accelerometer poses).
+   * Explicit clockwise rotation for the output file in degrees. On Android and iOS, bypasses `orientation` and the
+   * accelerometer resolver (`90` is landscape with the device top edge to the left, `-90` with the top edge to the
+   * right). On web, does not interpret device pose: it rotates the captured `MediaStream` frame clockwise in a canvas
+   * (for example `rotation: 90` maps an upright 640x480 frame to 480x640). Web output may not match native capture for
+   * the same physical hold.
    * @platform android, ios, web
    */
   rotation?: CaptureRotationDegrees;
@@ -580,12 +581,13 @@ export interface ExifData {
 export type PictureFormat = 'jpeg' | 'png';
 
 /**
- * Clockwise rotation in degrees to write captured media upright in the output file.
- * On Android and iOS, values match native accelerometer resolver poses: `0` portrait upright,
- * `90` landscape with the device top edge to the left, `-90` landscape with the top edge to the right,
- * `180` upside-down portrait. On Android, `0` maps to `Surface.ROTATION_0` (natural device orientation).
- * On web, the same numbers rotate the `MediaStream` frame clockwise in a canvas output.
- * When set on a call, the orientation resolver is bypassed for that call on native platforms.
+ * Clockwise rotation in degrees for capture output.
+ * On Android and iOS, values match accelerometer resolver poses and write media upright for that device hold:
+ * `0` portrait upright, `90` top edge to the left, `-90` top edge to the right, `180` upside-down portrait.
+ * On Android, `0` maps to `Surface.ROTATION_0` (natural device orientation). When set on a call, the orientation
+ * resolver is bypassed on native platforms.
+ * On web (`capture()` only), the same numbers apply clockwise rotation to the browser `MediaStream` frame in a canvas.
+ * Web does not map poses from the device; it cannot guarantee the same upright file as native capture.
  */
 export type CaptureRotationDegrees = 0 | 90 | -90 | 180;
 
