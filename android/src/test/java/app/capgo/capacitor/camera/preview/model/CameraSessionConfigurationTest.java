@@ -69,4 +69,24 @@ public class CameraSessionConfigurationTest {
         assertEquals("off", after.getVideoStabilizationMode());
         assertFalse(after.isMirrorFrontCamera());
     }
+
+    @Test
+    public void recorderAspectRatioIsNotExplicitUntilTheAppSetsIt() {
+        assertFalse(config(0, 0, "4:3").isRecorderAspectRatioExplicit());
+    }
+
+    @Test
+    public void aRebuiltConfigurationKeepsTheExplicitRecorderAspectRatioFlag() {
+        CameraSessionConfiguration explicit = config(0, 0, "4:3");
+        explicit.setRecorderAspectRatioExplicit(true);
+        CameraSessionConfiguration rebuilt = config(-1, -1, "16:9");
+        rebuilt.copyMutableStateFrom(explicit);
+        assertTrue(rebuilt.isRecorderAspectRatioExplicit());
+
+        CameraSessionConfiguration defaulted = config(0, 0, "4:3");
+        CameraSessionConfiguration rebuiltDefault = config(-1, -1, "16:9");
+        rebuiltDefault.setRecorderAspectRatioExplicit(true);
+        rebuiltDefault.copyMutableStateFrom(defaulted);
+        assertFalse(rebuiltDefault.isRecorderAspectRatioExplicit());
+    }
 }
