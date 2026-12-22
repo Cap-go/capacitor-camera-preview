@@ -2304,7 +2304,8 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         final boolean embedTimestamp,
         final boolean embedLocation,
         final boolean mirrorFrontCamera,
-        String orientationMode
+        String orientationMode,
+        Integer rotationDegrees
     ) {
         if (imageCapture == null) {
             if (listener != null) {
@@ -2320,9 +2321,13 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         }
 
         int displayRotation = getDisplayRotationFallback();
-        int deviceRotation = getRotationFromAccelerometer();
-        int rotation = CaptureOrientationResolver.resolveRotation(orientationMode, displayRotation, deviceRotation);
+        // An explicit rotation bypasses the resolver, so do not touch the accelerometer state.
+        int deviceRotation = CaptureOrientationResolver.needsDeviceRotation(rotationDegrees)
+            ? getRotationFromAccelerometer()
+            : displayRotation;
+        int rotation = CaptureOrientationResolver.resolveRotation(orientationMode, displayRotation, deviceRotation, rotationDegrees);
         lastCaptureRotation = rotation;
+        final int photoCaptureRotation = rotation;
         imageCapture.setTargetRotation(rotation);
         Log.d(
             TAG,
@@ -2334,6 +2339,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                 displayRotation +
                 ", device=" +
                 deviceRotation +
+                (rotationDegrees != null ? ", rotationDegrees=" + rotationDegrees : "") +
                 ")"
         );
 
@@ -2487,7 +2493,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                                 originalBitmap = maybeMirrorFrontCameraBitmap(originalBitmap, mirrorFrontCamera);
                                 Bitmap processedBitmap = isViewportCropCurrent()
                                     ? originalBitmap
-                                    : cropBitmapToMatchPreview(originalBitmap);
+                                    : cropBitmapToMatchPreview(originalBitmap, photoCaptureRotation);
                                 if (isViewportCropCurrent()) {
                                     Log.d(TAG, "capturePhoto: Skipping software preview crop (ViewPort active)");
                                 }
@@ -3221,7 +3227,11 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         return bytes;
     }
 
-    private Bitmap cropBitmapToMatchPreview(Bitmap image) {
+    /**
+     * @param captureRotation rotation this photo was captured with; read from the capture, not from
+     *     shared state, so a concurrent recording cannot change the crop of a pending photo.
+     */
+    private Bitmap cropBitmapToMatchPreview(Bitmap image, int captureRotation) {
         if (previewContainer == null || previewView == null) {
             return image;
         }
@@ -3235,37 +3245,13 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         int previewW = Math.max(1, bounds.width());
         int previewH = Math.max(1, bounds.height());
 
-        // Check if device physical orientation differs from UI orientation
-        int rotation = lastCaptureRotation != -1 ? lastCaptureRotation : getRotationFromAccelerometer();
-        boolean physicalInLandscape = rotation == android.view.Surface.ROTATION_90 || rotation == android.view.Surface.ROTATION_270;
-        boolean previewIsPortrait = previewH > previewW;
-
-        // If physical orientation doesn't match preview orientation swap ratio
-        if (physicalInLandscape == previewIsPortrait) {
-            int temp = previewW;
-            previewW = previewH;
-            previewH = temp;
-        }
-
-        float previewRatio = (float) previewW / (float) previewH;
-
-        int imgW = image.getWidth();
-        int imgH = image.getHeight();
-        float imgRatio = (float) imgW / (float) imgH;
-
-        int targetW = imgW;
-        int targetH = imgH;
-        if (imgRatio > previewRatio) {
-            // Image wider than preview: crop width
-            targetW = Math.round(imgH * previewRatio);
-        } else if (imgRatio < previewRatio) {
-            // Image taller than preview: crop height
-            targetH = Math.round(imgW / previewRatio);
-        }
-        int x = Math.max(0, (imgW - targetW) / 2);
-        int y = Math.max(0, (imgH - targetH) / 2);
+        int[] crop = SoftwarePreviewCrop.cropRect(image.getWidth(), image.getHeight(), previewW, previewH, captureRotation);
+        int x = crop[0];
+        int y = crop[1];
+        int cropW = crop[2];
+        int cropH = crop[3];
         try {
-            return Bitmap.createBitmap(image, x, y, Math.min(targetW, imgW - x), Math.min(targetH, imgH - y));
+            return Bitmap.createBitmap(image, x, y, cropW, cropH);
         } catch (Exception ignore) {
             return image;
         }
@@ -5566,12 +5552,13 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         Long maxFileSize,
         Integer frameRate,
         boolean mirrorFrontCamera,
+        Integer rotationDegrees,
         Runnable onSuccess,
         java.util.function.Consumer<String> onError
     ) {
         Runnable startRecording = () -> {
             try {
-                startRecordVideo(maxDurationMillis, maxFileSize);
+                startRecordVideo(maxDurationMillis, maxFileSize, rotationDegrees);
                 onSuccess.run();
             } catch (Exception e) {
                 onError.accept(e.getMessage());
@@ -5591,6 +5578,11 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
 
     /** @noinspection ResultOfMethodCallIgnored*/
     public void startRecordVideo(Long maxDurationMillis, Long maxFileSize) throws Exception {
+        startRecordVideo(maxDurationMillis, maxFileSize, null);
+    }
+
+    /** @noinspection ResultOfMethodCallIgnored*/
+    public void startRecordVideo(Long maxDurationMillis, Long maxFileSize, Integer rotationDegrees) throws Exception {
         if (videoCapture == null) {
             throw new Exception("VideoCapture is not initialized");
         }
@@ -5599,11 +5591,16 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
             throw new Exception("Video recording is already in progress");
         }
 
-        // Update video capture rotation from accelerometer for device orientation
-        int rotation = getRotationFromAccelerometer();
+        int rotation;
+        if (rotationDegrees != null) {
+            rotation = CaptureRotation.toSurfaceRotation(rotationDegrees);
+            Log.d(TAG, "startRecordVideo: Using explicit rotation degrees " + rotationDegrees + " (surface=" + rotation + ")");
+        } else {
+            rotation = getRotationFromAccelerometer();
+            Log.d(TAG, "startRecordVideo: Using rotation " + rotation + " from accelerometer");
+        }
         lastCaptureRotation = rotation;
         videoCapture.setTargetRotation(rotation);
-        Log.d(TAG, "startRecordVideo: Using rotation " + rotation + " from accelerometer");
 
         // Create output file
         String fileName = "video_" + System.currentTimeMillis() + ".mp4";
