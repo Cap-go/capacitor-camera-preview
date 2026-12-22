@@ -129,6 +129,7 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
 
     private CameraSessionConfiguration lastSessionConfig;
     private Integer startVideoBitrate;
+    private boolean startMirrorFrontCamera;
 
     private static final String TAG = "CameraPreview CameraXView";
     private static final int DEFAULT_WEB_VIEW_BACKGROUND = Color.WHITE;
@@ -1688,6 +1689,8 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
                 }
                 startVideoBitrate = VideoRecordingOptions.parseVideoBitrate(call.getData());
                 config.setVideoBitrate(startVideoBitrate);
+                startMirrorFrontCamera = VideoRecordingOptions.parseMirrorFrontCamera(call.getData(), false);
+                config.setMirrorFrontCamera(startMirrorFrontCamera);
                 setPendingStartBarcodeScanner(barcodeScannerOptions);
                 if (barcodeScannerOptions == null) {
                     clearActiveBarcodeScanner();
@@ -2994,7 +2997,7 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
             applyVideoBitrateFromCall(call);
             applyVideoStabilizationFromCall(call);
             Integer frameRate = call.getInt("frameRate");
-            boolean mirrorFrontCamera = Boolean.TRUE.equals(call.getBoolean("mirrorFrontCamera", false));
+            boolean mirrorFrontCamera = VideoRecordingOptions.resolveMirrorFrontCamera(startMirrorFrontCamera, call.getData());
             cameraXView.startRecordVideo(
                 getMaxDurationMillis(call),
                 getMaxFileSize(call),

@@ -202,13 +202,14 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
     private Size currentPreviewResolution = null;
     private volatile boolean viewportCropEnabled = false;
     private volatile boolean pendingViewportRebind = false;
+    // True while bindCameraUseCases() has replaced the use cases but deferred binding them.
+    private volatile boolean videoCaptureBindDeferred = false;
     private volatile Size viewportBoundSize = null;
     private View.OnLayoutChangeListener viewportRebindListener = null;
     private ListenableFuture<FocusMeteringResult> currentFocusFuture = null; // Track current focus operation
     private Integer configuredVideoFrameRate = null;
     private Range<Integer> configuredVideoFrameRateRange = null;
-    private Runnable pendingFrameRateBindSuccess;
-    private java.util.function.Consumer<String> pendingFrameRateBindError;
+    private final DeferredBindCallbacks pendingRebindCallbacks = new DeferredBindCallbacks();
     private String currentExposureMode = "CONTINUOUS"; // Default behavior
     private String currentWhiteBalanceMode = "CONTINUOUS"; // Default behavior
     // Capture/stop coordination
@@ -643,6 +644,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         rejectPendingFrameRateBindOnStop();
         viewportCropEnabled = false;
         pendingViewportRebind = false;
+        videoCaptureBindDeferred = false;
         viewportBoundSize = null;
         currentDeviceId = null;
         currentPhysicalDeviceId = null;
@@ -1207,6 +1209,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                 synchronized (captureLock) {
                     if (shouldDeferViewportRebind()) {
                         pendingViewportRebind = true;
+                        videoCaptureBindDeferred = true;
                         return;
                     }
                     viewportRebindInFlight = true;
@@ -1240,6 +1243,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                     cameraProvider.unbindAll();
                     bindConfiguredUseCases(bindingPlan, preview);
                 }
+                videoCaptureBindDeferred = false;
 
                 restoreCameraControlStateAfterRebind(exposureCompensationIndexToRestore);
 
@@ -3959,13 +3963,16 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                     throw new Exception("Cannot change mirror mode while recording is in progress");
                 }
                 if (sessionConfig.isMirrorFrontCamera() == mirrorFrontCamera) {
+                    if (pendingRebindCallbacks.hasPending()) {
+                        pendingRebindCallbacks.enqueue(onSuccess, onError);
+                        return;
+                    }
                     onSuccess.run();
                     return;
                 }
                 sessionConfig.setMirrorFrontCamera(mirrorFrontCamera);
                 if (sessionConfig.isVideoModeEnabled() && isRunning && cameraProvider != null) {
-                    pendingFrameRateBindSuccess = onSuccess;
-                    pendingFrameRateBindError = onError;
+                    pendingRebindCallbacks.enqueue(onSuccess, onError);
                     bindCameraUseCases();
                     return;
                 }
@@ -3981,23 +3988,11 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
     }
 
     private void completePendingFrameRateBindSuccess() {
-        if (pendingFrameRateBindSuccess == null) {
-            return;
-        }
-        Runnable callback = pendingFrameRateBindSuccess;
-        pendingFrameRateBindSuccess = null;
-        pendingFrameRateBindError = null;
-        callback.run();
+        pendingRebindCallbacks.completeSuccess();
     }
 
     private void completePendingFrameRateBindError(String message) {
-        if (pendingFrameRateBindError == null) {
-            return;
-        }
-        java.util.function.Consumer<String> callback = pendingFrameRateBindError;
-        pendingFrameRateBindSuccess = null;
-        pendingFrameRateBindError = null;
-        callback.accept(message);
+        pendingRebindCallbacks.completeError(message);
     }
 
     @OptIn(markerClass = ExperimentalCamera2Interop.class)
@@ -4095,15 +4090,26 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                     throw new Exception("Unsupported frame rate " + frameRate + " for the active camera");
                 }
 
+                boolean sameConfiguredRate =
+                    java.util.Objects.equals(configuredVideoFrameRate, frameRate) &&
+                    java.util.Objects.equals(configuredVideoFrameRateRange, advertisedRange);
+                if (sameConfiguredRate && isRunning && cameraProvider != null) {
+                    if (pendingRebindCallbacks.hasPending()) {
+                        pendingRebindCallbacks.enqueue(onSuccess, onError);
+                        return;
+                    }
+                    onSuccess.run();
+                    return;
+                }
+
                 configuredVideoFrameRate = frameRate;
                 configuredVideoFrameRateRange = advertisedRange;
                 if (isRunning && cameraProvider != null) {
-                    pendingFrameRateBindSuccess = onSuccess;
-                    pendingFrameRateBindError = (message) -> {
+                    pendingRebindCallbacks.enqueue(onSuccess, (message) -> {
                         configuredVideoFrameRate = previousFrameRate;
                         configuredVideoFrameRateRange = previousRange;
                         onError.accept(message);
-                    };
+                    });
                     bindCameraUseCases();
                     return;
                 }
@@ -5569,24 +5575,57 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         Runnable onSuccess,
         java.util.function.Consumer<String> onError
     ) {
-        Runnable startRecording = () -> {
-            try {
-                startRecordVideo(maxDurationMillis, maxFileSize);
-                onSuccess.run();
-            } catch (Exception e) {
-                onError.accept(e.getMessage());
+        final boolean requestedMirror = mirrorFrontCamera;
+        final Integer requestedFrameRate = frameRate;
+
+        Runnable startRecording = new Runnable() {
+            @Override
+            public void run() {
+                if (!isSessionMirrorReadyForRecording(requestedMirror)) {
+                    onError.accept("Camera mirror configuration changed before recording could start");
+                    return;
+                }
+                if (requestedFrameRate != null && !isConfiguredFrameRateReadyForRecording(requestedFrameRate)) {
+                    onError.accept("Camera frame rate configuration changed before recording could start");
+                    return;
+                }
+                // A deferred rebind replaced videoCapture without binding it. Wait for the bind so the
+                // call only resolves once recording runs on a bound VideoCapture.
+                if (RecordingStartGuards.deferUntilVideoCaptureBound(videoCaptureBindDeferred, pendingRebindCallbacks, this, onError)) {
+                    pendingViewportRebind = true;
+                    maybePerformPendingViewportRebind();
+                    return;
+                }
+                try {
+                    startRecordVideo(maxDurationMillis, maxFileSize);
+                    onSuccess.run();
+                } catch (Exception e) {
+                    onError.accept(e.getMessage());
+                }
             }
         };
 
         Runnable afterMirrorConfigured = () -> {
-            if (frameRate == null) {
+            if (!isSessionMirrorReadyForRecording(requestedMirror)) {
+                onError.accept("Camera mirror configuration changed before recording could start");
+                return;
+            }
+            if (requestedFrameRate == null) {
                 mainExecutor.execute(startRecording);
                 return;
             }
-            setVideoFrameRate(frameRate, startRecording, onError);
+            setVideoFrameRate(requestedFrameRate, startRecording, onError);
         };
 
-        applyMirrorFrontCamera(mirrorFrontCamera, afterMirrorConfigured, onError);
+        applyMirrorFrontCamera(requestedMirror, afterMirrorConfigured, onError);
+    }
+
+    private boolean isSessionMirrorReadyForRecording(boolean requestedMirror) {
+        return sessionConfig != null && RecordingStartGuards.mirrorSessionMatches(sessionConfig.isMirrorFrontCamera(), requestedMirror);
+    }
+
+    private boolean isConfiguredFrameRateReadyForRecording(int requestedFrameRate) {
+        return RecordingStartGuards.frameRateMatches(configuredVideoFrameRate, requestedFrameRate);
     }
 
     /** @noinspection ResultOfMethodCallIgnored*/
