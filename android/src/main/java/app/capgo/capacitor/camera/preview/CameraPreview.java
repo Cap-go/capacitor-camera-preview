@@ -2545,6 +2545,10 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
                 }
             }
             view.setAspectRatio(aspectRatio, x, y, () -> {
+                if (!PreviewRelayout.canApplyGeometry(cameraXView == view, view.isRunning(), view.isStopping())) {
+                    call.reject("Camera stopped while setting the aspect ratio");
+                    return;
+                }
                 // Return the actual preview bounds after layout and camera operations are complete
                 int[] bounds = view.getCurrentPreviewBounds();
                 if (lastIncludeSafeAreaInsets) {

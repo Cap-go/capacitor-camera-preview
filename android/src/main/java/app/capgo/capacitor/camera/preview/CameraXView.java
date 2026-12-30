@@ -4802,8 +4802,10 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                         return;
                     }
                     bindCameraUseCases();
+                    // A failed bind detaches the preview. Queue behind the bind on its executor
+                    // so the bridge can still reject the call after the view is removed.
                     if (callback != null) {
-                        previewContainer.post(callback);
+                        mainExecutor.execute(callback);
                     }
                 });
                 return;
