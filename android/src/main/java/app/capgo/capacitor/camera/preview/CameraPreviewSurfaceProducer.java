@@ -141,7 +141,7 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
     private SurfaceLifecycleOwner lifecycleOwner;
 
     @Nullable
-    private ProcessCameraProvider cameraProvider;
+    private volatile ProcessCameraProvider cameraProvider;
 
     @Nullable
     private volatile Camera camera;
@@ -271,7 +271,7 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
             renderer.closeAndWait();
             renderer = null;
         }
-        stopFallbackThread();
+        stopFallbackThread(true);
         onFrameSubmitted = null;
         inputSurface = null;
     }
@@ -307,21 +307,19 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
         switch (command) {
             case "flip":
             case "switchCamera": {
-                String requested = payload.get("position");
-                if (requested != null && !requested.isEmpty()) {
-                    lensFacing = parseLensFacing(requested);
-                } else {
-                    lensFacing =
-                        lensFacing == CameraSelector.LENS_FACING_FRONT ? CameraSelector.LENS_FACING_BACK : CameraSelector.LENS_FACING_FRONT;
-                }
-                currentZoomRatio = 1.0f;
-                if (running.get()) {
-                    if (cameraProvider != null) {
-                        mainHandler.post(this::bindCameraUseCase);
+                ProcessCameraProvider provider = cameraProvider;
+                if (!running.get() || provider == null) throw new IllegalStateException("Camera is not ready");
+                int facing = requireFlipFacing(lensFacing, payload.get("position"), (candidate) -> {
+                    try {
+                        return provider.hasCamera(new CameraSelector.Builder().requireLensFacing(candidate).build());
+                    } catch (androidx.camera.core.CameraInfoUnavailableException error) {
+                        throw new IllegalStateException("Cannot query camera availability", error);
                     }
-                }
-                String positionName = lensFacing == CameraSelector.LENS_FACING_FRONT ? "front" : "rear";
-                return Collections.singletonMap("position", positionName);
+                });
+                lensFacing = facing;
+                currentZoomRatio = 1.0f;
+                mainHandler.post(this::bindCameraUseCase);
+                return Collections.singletonMap("position", facing == CameraSelector.LENS_FACING_FRONT ? "front" : "rear");
             }
             case "setZoom": {
                 String raw = payload.containsKey("level") ? payload.get("level") : payload.get("zoom");
@@ -418,7 +416,7 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
             return;
         }
 
-        stopFallbackThread();
+        stopFallbackThread(false);
         LifecycleOwner activity = host.get();
         if (activity == null || activity.getLifecycle().getCurrentState() == Lifecycle.State.DESTROYED) return;
         if (lifecycleOwner == null) {
@@ -659,12 +657,13 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
         canvas.drawRect(0f, Math.max(0, scanY - 3), width, Math.min(height, scanY + 3), scanPaint);
     }
 
-    private void stopFallbackThread() {
+    private void stopFallbackThread(boolean draining) {
         Thread thread = fallbackThread;
         if (thread != null) {
             thread.interrupt();
-            if (running.get()) joinThread(thread);
-            else awaitTermination(thread);
+            // A concurrent stop can clear running during a main-thread rebind. Only final cleanup owns the encoder.
+            if (draining) awaitTermination(thread);
+            else joinThread(thread);
             fallbackThread = null;
         }
     }
@@ -730,6 +729,17 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
             Log.w(TAG, "Unable to query supported FPS ranges", e);
             return null;
         }
+    }
+
+    static int requireFlipFacing(int current, @Nullable String requested, java.util.function.IntPredicate available) {
+        int facing =
+            requested == null || requested.isEmpty()
+                ? current == CameraSelector.LENS_FACING_FRONT
+                    ? CameraSelector.LENS_FACING_BACK
+                    : CameraSelector.LENS_FACING_FRONT
+                : parseLensFacing(requested);
+        if (!available.test(facing)) throw new IllegalStateException("Requested camera is unavailable");
+        return facing;
     }
 
     private static int parseLensFacing(@Nullable String position) {

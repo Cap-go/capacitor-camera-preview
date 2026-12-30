@@ -1,10 +1,12 @@
 package app.capgo.capacitor.camera.preview;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
 
 import android.os.Looper;
 import android.util.Size;
 import androidx.annotation.NonNull;
+import androidx.camera.core.CameraSelector;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleOwner;
 import androidx.lifecycle.LifecycleRegistry;
@@ -27,6 +29,16 @@ public class CameraPreviewSurfaceProducerTest implements LifecycleOwner {
     @NonNull
     public Lifecycle getLifecycle() {
         return host;
+    }
+
+    @Test
+    public void flipRejectsMissingFacingBeforeChangingPosition() {
+        int rear = CameraSelector.LENS_FACING_BACK;
+        int front = CameraSelector.LENS_FACING_FRONT;
+        assertThrows(IllegalStateException.class, () -> CameraPreviewSurfaceProducer.requireFlipFacing(rear, "front", (f) -> f == rear));
+        assertThrows(IllegalStateException.class, () -> CameraPreviewSurfaceProducer.requireFlipFacing(front, null, (f) -> f == front));
+        assertEquals(rear, CameraPreviewSurfaceProducer.requireFlipFacing(rear, "rear", (f) -> f == rear));
+        assertEquals(front, CameraPreviewSurfaceProducer.requireFlipFacing(rear, null, (f) -> true));
     }
 
     @Test
