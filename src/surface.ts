@@ -141,9 +141,12 @@ export class CameraPreviewSurface {
     return this._lastTelemetry;
   }
 
-  private queueNative(operation: () => Promise<void>): Promise<void> {
+  private queueNative<T>(operation: () => Promise<T>): Promise<T> {
     const pending = this.nativeLifecycle.then(operation);
-    this.nativeLifecycle = pending.catch(() => undefined);
+    this.nativeLifecycle = pending.then(
+      () => undefined,
+      () => undefined,
+    );
     return pending;
   }
 
@@ -195,8 +198,8 @@ export class CameraPreviewSurface {
           },
         });
         this.client = client;
-        if (this.options.useWorker) CameraPreviewSurface.workerCanvases.add(this.canvas);
         await client.start();
+        if (this.options.useWorker) CameraPreviewSurface.workerCanvases.add(this.canvas);
         this._running = true;
       } catch (error) {
         await this.client?.stop().catch(() => undefined);
@@ -222,19 +225,27 @@ export class CameraPreviewSurface {
    * Flip between `'rear'` and `'front'` cameras, or switch to a specific position.
    */
   public async flip(position?: CameraPreviewSurfacePosition): Promise<CameraPreviewSurfacePosition> {
-    const nextPosition: CameraPreviewSurfacePosition = position ?? (this._position === 'front' ? 'rear' : 'front');
-    this._position = nextPosition;
-    this._zoom = 1;
-
-    if (this.client) {
-      const res = await this.client.sendCommand('flip', { position: nextPosition });
-      const returned = res.result?.position;
-      if (returned === 'front' || returned === 'rear') {
-        this._position = returned;
-      }
-      return this._position;
+    if (Capacitor.isNativePlatform()) {
+      return this.queueNative(async () => {
+        let next = position ?? (this._position === 'front' ? 'rear' : 'front');
+        if (this.client) {
+          const { result } = await this.client.sendCommand('flip', { position: next });
+          if (typeof result?.error === 'string') {
+            this._running = false;
+            await this.client.stop().catch(() => undefined);
+            this.client = null;
+            throw new Error(result.error);
+          }
+          if (result?.position === 'front' || result?.position === 'rear') next = result.position;
+        }
+        this._position = next;
+        this._zoom = 1;
+        return next;
+      });
     }
 
+    this._position = position ?? (this._position === 'front' ? 'rear' : 'front');
+    this._zoom = 1;
     if (this._running) {
       this.stopWebCamera();
       await this.startWebCamera();

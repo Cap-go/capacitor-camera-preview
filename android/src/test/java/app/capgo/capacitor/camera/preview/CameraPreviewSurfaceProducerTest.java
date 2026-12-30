@@ -8,6 +8,7 @@ import androidx.annotation.NonNull;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleOwner;
 import androidx.lifecycle.LifecycleRegistry;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import org.junit.Test;
@@ -43,6 +44,41 @@ public class CameraPreviewSurfaceProducerTest implements LifecycleOwner {
         gesture.beginPinch();
         assertEquals(false, gesture.end(7, true));
         assertEquals(false, gesture.end(4, false));
+    }
+
+    @Test
+    public void deferredStopReturnsBeforeDrainAndReleasesOnlyAfterWorkerExit() throws Exception {
+        CameraPreviewSurfaceProducer producer = new CameraPreviewSurfaceProducer(null);
+        CountDownLatch draining = new CountDownLatch(1);
+        CountDownLatch stalled = new CountDownLatch(1);
+        CountDownLatch released = new CountDownLatch(1);
+        Thread writer = new Thread(() -> {
+            while (stalled.getCount() > 0) {
+                try {
+                    stalled.await();
+                } catch (InterruptedException ignored) {
+                    draining.countDown();
+                }
+            }
+        });
+        java.lang.reflect.Field field = CameraPreviewSurfaceProducer.class.getDeclaredField("fallbackThread");
+        field.setAccessible(true);
+        field.set(producer, writer);
+        writer.start();
+        try {
+            producer.stop(released::countDown);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (draining.getCount() > 0 && System.nanoTime() < deadline) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
+                Thread.sleep(1);
+            }
+            assertEquals(0L, draining.getCount());
+            assertEquals(1L, released.getCount());
+        } finally {
+            stalled.countDown();
+        }
+        assertEquals(true, released.await(5, TimeUnit.SECONDS));
+        assertEquals(false, writer.isAlive());
     }
 
     @Test

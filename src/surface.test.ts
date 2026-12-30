@@ -248,6 +248,59 @@ describe('CameraPreviewSurface', () => {
     }
   });
 
+  test('rejects camera input failures on startup and flip and permits immediate retry', async () => {
+    const { Capacitor } = await import('@capacitor/core');
+    const { NativeSurfaceClient } = await import('@capgo/capacitor-native-surface');
+    const native = spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    const start = spyOn(NativeSurfaceClient.prototype, 'start')
+      .mockRejectedValueOnce(new Error('Camera input unavailable'))
+      .mockResolvedValue(undefined);
+    const stop = spyOn(NativeSurfaceClient.prototype, 'stop').mockResolvedValue(undefined);
+    const command = spyOn(NativeSurfaceClient.prototype, 'sendCommand').mockResolvedValue({
+      result: { error: 'Front camera unavailable' },
+    });
+    try {
+      const surface = new CameraPreviewSurface(document.createElement('canvas'), { position: 'rear' });
+      await expect(surface.start()).rejects.toThrow('Camera input unavailable');
+      expect(surface.isRunning).toBe(false);
+      await surface.start();
+      await expect(surface.flip()).rejects.toThrow('Front camera unavailable');
+      expect(surface.position).toBe('rear');
+      expect(surface.isRunning).toBe(false);
+      expect(stop).toHaveBeenCalledTimes(2);
+      await surface.start();
+      expect(surface.isRunning).toBe(true);
+      await surface.stop();
+    } finally {
+      native.mockRestore();
+      start.mockRestore();
+      stop.mockRestore();
+      command.mockRestore();
+    }
+  });
+
+  test('a rejected native start before worker transfer leaves the canvas reusable', async () => {
+    const { Capacitor } = await import('@capacitor/core');
+    const { NativeSurfaceClient } = await import('@capgo/capacitor-native-surface');
+    const native = spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    const start = spyOn(NativeSurfaceClient.prototype, 'start')
+      .mockRejectedValueOnce(new Error('Camera input unavailable'))
+      .mockResolvedValue(undefined);
+    const stop = spyOn(NativeSurfaceClient.prototype, 'stop').mockResolvedValue(undefined);
+    try {
+      const surface = new CameraPreviewSurface(document.createElement('canvas'), { useWorker: true });
+      await expect(surface.start()).rejects.toThrow('Camera input unavailable');
+      await surface.start();
+      expect(surface.isRunning).toBe(true);
+      await surface.stop();
+      await expect(surface.start()).rejects.toThrow('fresh canvas');
+    } finally {
+      native.mockRestore();
+      start.mockRestore();
+      stop.mockRestore();
+    }
+  });
+
   test('serializes native stop with startup and cleans up rejected starts', async () => {
     const { Capacitor } = await import('@capacitor/core');
     const { NativeSurfaceClient } = await import('@capgo/capacitor-native-surface');

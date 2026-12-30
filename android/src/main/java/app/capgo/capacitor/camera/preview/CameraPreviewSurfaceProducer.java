@@ -204,7 +204,8 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
 
     @Override
     public void start(@NonNull NativeSurfaceConfig config, @NonNull Surface inputSurface, @NonNull Function0<Unit> onFrameSubmitted) {
-        stop();
+        // NativeSurfaceSession creates one producer per session. Never reuse a draining encoder.
+        if (this.inputSurface != null) throw new IllegalStateException("Camera surface is still active");
         this.config = config;
         this.inputSurface = inputSurface;
         this.onFrameSubmitted = onFrameSubmitted;
@@ -220,11 +221,24 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
         startCameraOrFallback();
     }
 
+    // NativeSurfaceSession with deferred release calls this overload. Keep the session's
+    // release callback alive until the last EGL swap or fallback canvas post completes.
+    public void stop(@NonNull Runnable releaseEncoder) {
+        running.set(false);
+        new Thread(() -> {
+            drainSurface();
+            releaseEncoder.run();
+        }, "CameraPreview-Drain").start();
+    }
+
     @Override
     public void stop() {
+        // Legacy sessions release the encoder immediately on return and have no completion hook.
         running.set(false);
-        // NativeSurfaceSession releases the encoder immediately after stop returns.
-        // Never abandon a queued teardown on timeout or interruption.
+        drainSurface();
+    }
+
+    private void drainSurface() {
         FutureTask<Void> task = new FutureTask<>(() -> {
             try {
                 detachCamera();
@@ -253,14 +267,13 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
             }
         }
         if (interrupted) Thread.currentThread().interrupt();
-        // Wait on the calling thread, keeping the UI free while the GL worker drains.
         if (renderer != null) {
             renderer.closeAndWait();
             renderer = null;
         }
         stopFallbackThread();
-        inputSurface = null;
         onFrameSubmitted = null;
+        inputSurface = null;
     }
 
     @Override

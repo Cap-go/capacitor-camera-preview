@@ -44,8 +44,8 @@ extension CameraPreviewSurfaceProducer {
         }
     }
 
-    func restartForPosition(_ positionName: String) {
-        guard !isSessionStopped(), let currentConfig = config else { return }
+    func restartForPosition(_ positionName: String) throws {
+        guard !isSessionStopped(), let currentConfig = config else { throw CancellationError() }
         var nextOptions = currentConfig.options
         nextOptions["position"] = positionName
         let updatedConfig = NativeSurfaceConfig(
@@ -63,11 +63,11 @@ extension CameraPreviewSurfaceProducer {
         captureSession = nil
         currentDevice = nil
         videoConnection = nil
-        configureAndStartCamera(config: updatedConfig)
+        try configureAndStartCamera(config: updatedConfig)
     }
 
-    func configureAndStartCamera(config: NativeSurfaceConfig) {
-        guard !isSessionStopped() else { return }
+    func configureAndStartCamera(config: NativeSurfaceConfig) throws {
+        guard !isSessionStopped() else { throw CancellationError() }
 
         stateLock.lock()
         let position = currentPosition
@@ -88,38 +88,43 @@ extension CameraPreviewSurfaceProducer {
         guard Self.canStartCamera(
             status: AVCaptureDevice.authorizationStatus(for: .video),
             hasCamera: device != nil
-        ) else { return }
+        ) else {
+            throw NSError(domain: "CameraPreview", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "Grant camera permission before starting the preview"
+            ])
+        }
         guard let device = device else {
             startFallbackStream(config: config)
             return
         }
 
-        startCaptureSession(device: device, config: config)
+        try startCaptureSession(device: device, config: config)
     }
 
-    func startCaptureSession(device: AVCaptureDevice, config: NativeSurfaceConfig) {
-        guard !isSessionStopped() else { return }
+    func startCaptureSession(device: AVCaptureDevice, config: NativeSurfaceConfig) throws {
+        guard !isSessionStopped() else { throw CancellationError() }
         fallback.stop()
 
+        let input = try AVCaptureDeviceInput(device: device)
         let session = AVCaptureSession()
         session.beginConfiguration()
         applySessionPreset(session, maxDim: max(config.width, config.height))
 
-        do {
-            let input = try AVCaptureDeviceInput(device: device)
-            if session.canAddInput(input) {
-                session.addInput(input)
-            }
-        } catch {
-            session.commitConfiguration()
-            NSLog("CameraPreview: failed to create camera input: %@", error.localizedDescription)
-            return
-        }
-
         let output = makeVideoOutput()
-        if session.canAddOutput(output) {
-            session.addOutput(output)
+        guard session.canAddInput(input) else {
+            session.commitConfiguration()
+            throw NSError(domain: "CameraPreview", code: 2, userInfo: [
+                NSLocalizedDescriptionKey: "Cannot add camera input"
+            ])
         }
+        session.addInput(input)
+        guard session.canAddOutput(output) else {
+            session.commitConfiguration()
+            throw NSError(domain: "CameraPreview", code: 3, userInfo: [
+                NSLocalizedDescriptionKey: "Cannot add camera output"
+            ])
+        }
+        session.addOutput(output)
         if let connection = output.connection(with: .video) {
             configureConnection(connection, position: device.position)
         }
@@ -128,8 +133,13 @@ extension CameraPreviewSurfaceProducer {
         session.commitConfiguration()
         currentDevice = device
         captureSession = session
-        session.startRunning()
-        applyInitialDeviceSettings()
+        // Input setup must succeed before resolving the bridge call. Keep the blocking
+        // hardware start on the capture queue even if the caller is on the main thread.
+        sessionQueue.async { [weak self] in
+            guard let self, !self.isSessionStopped(), self.captureSession === session else { return }
+            session.startRunning()
+            self.applyInitialDeviceSettings()
+        }
     }
 
     func applyFlashMode(_ mode: String) {

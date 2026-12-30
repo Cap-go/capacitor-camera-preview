@@ -71,11 +71,15 @@ public final class CameraPreviewSurfaceProducer:
         self.currentZoomFactor = parseInitialZoom(config.options["zoom"])
         stateLock.unlock()
 
-        observeOrientationChanges()
-
-        sessionQueue.async { [weak self] in
-            self?.gesture = SurfaceGesture()
-            self?.configureAndStartCamera(config: config)
+        do {
+            try sessionQueue.sync {
+                gesture = SurfaceGesture()
+                try configureAndStartCamera(config: config)
+            }
+            observeOrientationChanges()
+        } catch {
+            stop()
+            throw error
         }
     }
 
@@ -167,10 +171,13 @@ public final class CameraPreviewSurfaceProducer:
         let positionName = (nextPosition == .front) ? "front" : "rear"
         stateLock.unlock()
 
-        sessionQueue.async { [weak self] in
-            self?.restartForPosition(positionName)
+        do {
+            try sessionQueue.sync { try restartForPosition(positionName) }
+            return ["position": positionName]
+        } catch {
+            stop()
+            return ["error": error.localizedDescription]
         }
-        return ["position": positionName]
     }
 
     func handleFlashCommand(payload: [String: String]) -> [String: Any] {
