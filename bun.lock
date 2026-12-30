@@ -5,7 +5,7 @@
     "": {
       "name": "@capgo/camera-preview",
       "dependencies": {
-        "@capgo/capacitor-native-surface": "^9.0.0",
+        "@capgo/capacitor-native-surface": "^9.0.3",
       },
       "devDependencies": {
         "@capacitor/android": "^9.0.0",
@@ -54,7 +54,7 @@
 
     "@capacitor/ios": ["@capacitor/ios@9.1.1", "", { "peerDependencies": { "@capacitor/core": "^9.1.0" } }, "sha512-fg4ylRnk52MsxcHdwZrXqw8+TT1oULDXX+eowHIwu68aUahBuz+Wgj1WzM/T+SHc0k6gEsKMNBNLnyeZQ+F2xg=="],
 
-    "@capgo/capacitor-native-surface": ["@capgo/capacitor-native-surface@9.0.0", "", { "peerDependencies": { "@capacitor/core": "^9.0.0" } }, "sha512-b6Hb16jAaL+WJkfENjx/Tr9JtXFsg5IYwwM3B1WXq03E9GyC5RENmdQ77lpTV6vvPRo1bxn3cVRY7kKulxCcsQ=="],
+    "@capgo/capacitor-native-surface": ["@capgo/capacitor-native-surface@9.0.3", "", { "peerDependencies": { "@capacitor/core": "^9.0.0" } }, "sha512-jZvZPpuZyhQetITzFY2IOaChXf5G08GTFQ4v6ynKh65txjojUgPNoHTn6T1UlKrStfh+KfVv/Jtoq1XfuxJgkg=="],
 
     "@eslint-community/eslint-utils": ["@eslint-community/eslint-utils@4.10.1", "", { "dependencies": { "eslint-visitor-keys": "^3.4.3" }, "peerDependencies": { "eslint": "^6.0.0 || ^7.0.0 || >=8.0.0" } }, "sha512-cuadcxVFE8sDK6iWJbs8Sn0av2Nrh2QSGQhVlBW9AaAHqHwjWsZHT8LJ4hFGPh7ASBV2deFdM7H/DPjulmh8rg=="],
 

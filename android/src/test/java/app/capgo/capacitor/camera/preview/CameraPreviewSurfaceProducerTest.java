@@ -3,16 +3,24 @@ package app.capgo.capacitor.camera.preview;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 
+import android.graphics.SurfaceTexture;
 import android.os.Looper;
 import android.util.Size;
+import android.view.Surface;
 import androidx.annotation.NonNull;
 import androidx.camera.core.CameraSelector;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleOwner;
 import androidx.lifecycle.LifecycleRegistry;
+import app.capgo.nativesurface.core.NativeSurfaceConfig;
+import java.util.Collections;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.IntPredicate;
+import kotlin.Unit;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -29,6 +37,43 @@ public class CameraPreviewSurfaceProducerTest implements LifecycleOwner {
     @NonNull
     public Lifecycle getLifecycle() {
         return host;
+    }
+
+    @Test
+    public void immediateFlipWaitsForCameraAvailability() throws Exception {
+        class DelayedCamera extends CameraPreviewSurfaceProducer {
+
+            CompletableFuture<IntPredicate> pending;
+
+            DelayedCamera() {
+                super(null);
+            }
+
+            @Override
+            void startCameraOrFallback(CompletableFuture<IntPredicate> ready) {
+                pending = ready;
+            }
+        }
+        DelayedCamera producer = new DelayedCamera();
+        SurfaceTexture texture = new SurfaceTexture(0);
+        Surface surface = new Surface(texture);
+        try {
+            producer.start(
+                new NativeSurfaceConfig("test", 640, 480, 30, 1000000, false, Collections.emptyMap()),
+                surface,
+                () -> Unit.INSTANCE
+            );
+            FutureTask<Object> flip = new FutureTask<>(() -> producer.handleCommand("flip", Collections.emptyMap()).get("position"));
+            new Thread(flip).start();
+            assertThrows(TimeoutException.class, () -> flip.get(100, TimeUnit.MILLISECONDS));
+            producer.pending.complete((facing) -> facing == CameraSelector.LENS_FACING_FRONT);
+            assertEquals("front", flip.get(5, TimeUnit.SECONDS));
+            assertThrows(IllegalStateException.class, () -> producer.handleCommand("flip", Collections.emptyMap()));
+        } finally {
+            producer.stop();
+            surface.release();
+            texture.release();
+        }
     }
 
     @Test

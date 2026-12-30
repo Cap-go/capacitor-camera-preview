@@ -44,7 +44,7 @@ extension CameraPreviewSurfaceProducer {
         }
     }
 
-    func restartForPosition(_ positionName: String) throws {
+    func restartForPosition(_ positionName: String, device: AVCaptureDevice) throws {
         guard !isSessionStopped(), let currentConfig = config else { throw CancellationError() }
         var nextOptions = currentConfig.options
         nextOptions["position"] = positionName
@@ -63,16 +63,10 @@ extension CameraPreviewSurfaceProducer {
         captureSession = nil
         currentDevice = nil
         videoConnection = nil
-        try configureAndStartCamera(config: updatedConfig)
+        try startCaptureSession(device: device, config: updatedConfig)
     }
 
-    func configureAndStartCamera(config: NativeSurfaceConfig) throws {
-        guard !isSessionStopped() else { throw CancellationError() }
-
-        stateLock.lock()
-        let position = currentPosition
-        stateLock.unlock()
-
+    static func camera(for position: AVCaptureDevice.Position) -> AVCaptureDevice? {
         // Before iOS 18 there is no display multiplier. Prefer a lens whose native 1x is wide.
         var types: [AVCaptureDevice.DeviceType] = [.builtInDualCamera, .builtInWideAngleCamera]
         if #available(iOS 18.0, *) {
@@ -84,7 +78,17 @@ extension CameraPreviewSurfaceProducer {
             position: position
         )
 
-        let device = discovery.devices.first ?? AVCaptureDevice.default(for: .video)
+        return discovery.devices.first { $0.position == position }
+    }
+
+    func configureAndStartCamera(config: NativeSurfaceConfig) throws {
+        guard !isSessionStopped() else { throw CancellationError() }
+
+        stateLock.lock()
+        let position = currentPosition
+        stateLock.unlock()
+
+        let device = Self.camera(for: position) ?? AVCaptureDevice.default(for: .video)
         guard Self.canStartCamera(
             status: AVCaptureDevice.authorizationStatus(for: .video),
             hasCamera: device != nil
@@ -131,6 +135,9 @@ extension CameraPreviewSurfaceProducer {
 
         configureFrameRate(device, config: config)
         session.commitConfiguration()
+        stateLock.lock()
+        currentPosition = device.position
+        stateLock.unlock()
         currentDevice = device
         captureSession = session
         // Input setup must succeed before resolving the bridge call. Keep the blocking

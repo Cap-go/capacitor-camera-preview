@@ -45,10 +45,13 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.IntPredicate;
 import kotlin.Unit;
 import kotlin.jvm.functions.Function0;
 
@@ -146,6 +149,8 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
     @Nullable
     private volatile Camera camera;
 
+    private volatile CompletableFuture<IntPredicate> cameraAvailability = new CompletableFuture<>();
+
     @Nullable
     private Thread fallbackThread;
 
@@ -209,6 +214,7 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
         this.config = config;
         this.inputSurface = inputSurface;
         this.onFrameSubmitted = onFrameSubmitted;
+        cameraAvailability = new CompletableFuture<>();
         this.running.set(true);
         this.gesture = new SurfaceGesture();
 
@@ -218,13 +224,14 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
         this.currentFlashMode = flashOpt != null ? flashOpt.toLowerCase(Locale.ROOT) : "off";
         this.currentZoomRatio = parseZoom(options.get("zoom"), 1.0f);
 
-        startCameraOrFallback();
+        startCameraOrFallback(cameraAvailability);
     }
 
     // NativeSurfaceSession with deferred release calls this overload. Keep the session's
     // release callback alive until the last EGL swap or fallback canvas post completes.
+    @Override
     public void stop(@NonNull Runnable releaseEncoder) {
-        running.set(false);
+        markStopped();
         new Thread(() -> {
             drainSurface();
             releaseEncoder.run();
@@ -234,8 +241,13 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
     @Override
     public void stop() {
         // Legacy sessions release the encoder immediately on return and have no completion hook.
-        running.set(false);
+        markStopped();
         drainSurface();
+    }
+
+    private void markStopped() {
+        running.set(false);
+        cameraAvailability.completeExceptionally(new IllegalStateException("Camera stopped"));
     }
 
     private void drainSurface() {
@@ -307,15 +319,8 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
         switch (command) {
             case "flip":
             case "switchCamera": {
-                ProcessCameraProvider provider = cameraProvider;
-                if (!running.get() || provider == null) throw new IllegalStateException("Camera is not ready");
-                int facing = requireFlipFacing(lensFacing, payload.get("position"), (candidate) -> {
-                    try {
-                        return provider.hasCamera(new CameraSelector.Builder().requireLensFacing(candidate).build());
-                    } catch (androidx.camera.core.CameraInfoUnavailableException error) {
-                        throw new IllegalStateException("Cannot query camera availability", error);
-                    }
-                });
+                IntPredicate available = awaitCameraAvailability();
+                int facing = requireFlipFacing(lensFacing, payload.get("position"), available);
                 lensFacing = facing;
                 currentZoomRatio = 1.0f;
                 mainHandler.post(this::bindCameraUseCase);
@@ -350,9 +355,29 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
         }
     }
 
-    private void startCameraOrFallback() {
+    private IntPredicate awaitCameraAvailability() {
+        // Capacitor dispatches commands on its plugin thread. The CameraX listener needs the main looper.
+        CompletableFuture<IntPredicate> ready = cameraAvailability;
+        if (!running.get()) throw new IllegalStateException("Camera stopped");
+        if (!ready.isDone() && Looper.myLooper() == Looper.getMainLooper()) {
+            throw new IllegalStateException("Cannot wait for CameraX on the main thread");
+        }
+        try {
+            IntPredicate available = ready.get(10, TimeUnit.SECONDS);
+            if (!running.get() || ready != cameraAvailability) throw new IllegalStateException("Camera stopped");
+            return available;
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Camera initialization interrupted", error);
+        } catch (ExecutionException | TimeoutException error) {
+            throw new IllegalStateException("Camera unavailable", error);
+        }
+    }
+
+    void startCameraOrFallback(CompletableFuture<IntPredicate> ready) {
         Context context = resolveContext();
         if (context == null) {
+            ready.complete((candidate) -> false);
             startFallbackRenderer();
             return;
         }
@@ -365,18 +390,26 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
         try {
             ListenableFuture<ProcessCameraProvider> future = ProcessCameraProvider.getInstance(context);
             future.addListener(() -> {
-                if (!running.get()) {
-                    return;
-                }
+                if (!running.get() || ready != cameraAvailability) return;
                 try {
-                    cameraProvider = future.get();
+                    ProcessCameraProvider provider = future.get();
+                    cameraProvider = provider;
                     bindCameraUseCase();
+                    ready.complete((candidate) -> {
+                        try {
+                            return provider.hasCamera(new CameraSelector.Builder().requireLensFacing(candidate).build());
+                        } catch (androidx.camera.core.CameraInfoUnavailableException error) {
+                            throw new IllegalStateException("Cannot query camera availability", error);
+                        }
+                    });
                 } catch (Throwable t) {
+                    ready.completeExceptionally(t);
                     Log.w(TAG, "CameraX unavailable; falling back to synthetic test stream", t);
                     startFallbackRenderer();
                 }
             }, ContextCompat.getMainExecutor(context));
         } catch (Throwable t) {
+            ready.completeExceptionally(t);
             Log.w(TAG, "Failed to initialize CameraX; falling back to synthetic test stream", t);
             startFallbackRenderer();
         }
@@ -731,7 +764,7 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
         }
     }
 
-    static int requireFlipFacing(int current, @Nullable String requested, java.util.function.IntPredicate available) {
+    static int requireFlipFacing(int current, @Nullable String requested, IntPredicate available) {
         int facing =
             requested == null || requested.isEmpty()
                 ? current == CameraSelector.LENS_FACING_FRONT

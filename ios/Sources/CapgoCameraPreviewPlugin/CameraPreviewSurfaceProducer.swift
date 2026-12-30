@@ -159,21 +159,26 @@ public final class CameraPreviewSurfaceProducer:
     }
 
     func handleFlipCommand(payload: [String: String]) -> [String: Any] {
-        stateLock.lock()
-        let nextPosition: AVCaptureDevice.Position
-        if let requested = payload["position"], !requested.isEmpty {
-            nextPosition = parsePosition(requested)
-        } else {
-            nextPosition = (currentPosition == .front) ? .back : .front
-        }
-        currentPosition = nextPosition
-        currentZoomFactor = 1.0
-        let positionName = (nextPosition == .front) ? "front" : "rear"
-        stateLock.unlock()
-
         do {
-            try sessionQueue.sync { try restartForPosition(positionName) }
-            return ["position": positionName]
+            return try sessionQueue.sync {
+                stateLock.lock()
+                let current = currentPosition
+                stateLock.unlock()
+                let requested = payload["position"] ?? ""
+                let next: AVCaptureDevice.Position = requested.isEmpty
+                    ? (current == .front ? .back : .front)
+                    : parsePosition(requested)
+                guard let device = Self.camera(for: next) else {
+                    return ["error": "Requested camera is unavailable"]
+                }
+
+                stateLock.lock()
+                currentZoomFactor = 1.0
+                stateLock.unlock()
+                let name = device.position == .front ? "front" : "rear"
+                try restartForPosition(name, device: device)
+                return ["position": name]
+            }
         } catch {
             stop()
             return ["error": error.localizedDescription]

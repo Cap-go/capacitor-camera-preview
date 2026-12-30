@@ -22,7 +22,7 @@
         "@capacitor/splash-screen": "^9.0.2",
         "@capacitor/status-bar": "^9.0.2",
         "@capgo/camera-preview": "file:..",
-        "@capgo/capacitor-native-surface": "^9.0.0",
+        "@capgo/capacitor-native-surface": "^9.0.3",
         "@capgo/capacitor-updater": "^9.0.0",
         "@ionic/angular": "^8.6.0",
         "@ionic/core": "^8.7.7",
@@ -323,9 +323,9 @@
 
     "@capacitor/status-bar": ["@capacitor/status-bar@9.0.2", "", { "peerDependencies": { "@capacitor/core": ">=9.0.0" } }, "sha512-hfk/eZ6B6BolsfbR6mtZmzf/5gNoCKsMb2Bn0gg8fDNLcCLoxETOFv5LcWH9VnptlkNQNrPcdGlYv+vdTc8eng=="],
 
-    "@capgo/camera-preview": ["@capgo/camera-preview@file:..", { "dependencies": { "@capgo/capacitor-native-surface": "^9.0.0" }, "devDependencies": { "@capacitor/android": "^9.0.0", "@capacitor/cli": "^9.0.0", "@capacitor/core": "^9.0.0", "@capacitor/docgen": "^0.3.1", "@capacitor/ios": "^9.0.0", "@ionic/eslint-config": "^0.5.0", "@ionic/prettier-config": "^4.0.0", "@ionic/swiftlint-config": "^2.0.0", "@types/node": "^26.0.0", "@typescript-eslint/eslint-plugin": "^8.70.0", "@typescript-eslint/parser": "^8.70.0", "eslint": "^10.0.0", "happy-dom": "^21.0.0", "husky": "^9.1.7", "prettier": "^3.6.2", "prettier-plugin-java": "^2.7.7", "prettier-pretty-check": "^0.2.0", "rimraf": "^6.1.0", "rollup": "^4.53.2", "swiftlint": "^2.0.0", "typescript": "^6.0.3" }, "peerDependencies": { "@capacitor/core": "^9.0.0" } }],
+    "@capgo/camera-preview": ["@capgo/camera-preview@file:..", { "dependencies": { "@capgo/capacitor-native-surface": "^9.0.3" }, "devDependencies": { "@capacitor/android": "^9.0.0", "@capacitor/cli": "^9.0.0", "@capacitor/core": "^9.0.0", "@capacitor/docgen": "^0.3.1", "@capacitor/ios": "^9.0.0", "@ionic/eslint-config": "^0.5.0", "@ionic/prettier-config": "^4.0.0", "@ionic/swiftlint-config": "^2.0.0", "@types/node": "^26.0.0", "@typescript-eslint/eslint-plugin": "^8.70.0", "@typescript-eslint/parser": "^8.70.0", "eslint": "^10.0.0", "happy-dom": "^21.0.0", "husky": "^9.1.7", "prettier": "^3.6.2", "prettier-plugin-java": "^2.7.7", "prettier-pretty-check": "^0.2.0", "rimraf": "^6.1.0", "rollup": "^4.53.2", "swiftlint": "^2.0.0", "typescript": "^6.0.3" }, "peerDependencies": { "@capacitor/core": "^9.0.0" } }],
 
-    "@capgo/capacitor-native-surface": ["@capgo/capacitor-native-surface@9.0.0", "", { "peerDependencies": { "@capacitor/core": "^9.0.0" } }, "sha512-b6Hb16jAaL+WJkfENjx/Tr9JtXFsg5IYwwM3B1WXq03E9GyC5RENmdQ77lpTV6vvPRo1bxn3cVRY7kKulxCcsQ=="],
+    "@capgo/capacitor-native-surface": ["@capgo/capacitor-native-surface@9.0.3", "", { "peerDependencies": { "@capacitor/core": "^9.0.0" } }, "sha512-jZvZPpuZyhQetITzFY2IOaChXf5G08GTFQ4v6ynKh65txjojUgPNoHTn6T1UlKrStfh+KfVv/Jtoq1XfuxJgkg=="],
 
     "@capgo/capacitor-updater": ["@capgo/capacitor-updater@9.0.6", "", { "peerDependencies": { "@capacitor/core": "^9.0.0" } }, "sha512-v8qDjvGUYcTMHnIJHyd+2Nka+JfxA3xWwXi4ZF+L48wb4XjgZVB1+1dhr1pCO99mAfsjw96K1MBNVQ929DWFyQ=="],
 
