@@ -216,6 +216,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
     // Capture/stop coordination
     private final Object captureLock = new Object();
     private volatile boolean isCapturingPhoto = false;
+    private volatile int pendingSampleCaptures;
     private volatile boolean viewportRebindInFlight = false;
     private volatile boolean stopRequested = false;
     private volatile boolean previewDetachedOnDeferredStop = false;
@@ -1093,9 +1094,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                     return;
                 }
 
-                // Decide whether to defer before touching any use case reference. While a recording or
-                // photo capture is active the bound use cases must stay as they are, otherwise
-                // captureSample() would reach an unbound ImageCapture until the deferred rebind runs.
+                // Keep the bound use cases intact until all photo, sample and recording requests finish.
                 synchronized (captureLock) {
                     if (shouldDeferViewportRebind()) {
                         pendingViewportRebind = true;
@@ -1755,7 +1754,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
     }
 
     private boolean shouldDeferViewportRebind() {
-        return isCapturingPhoto || currentRecording != null;
+        return isCapturingPhoto || pendingSampleCaptures > 0 || currentRecording != null;
     }
 
     private void clearViewportRebindListener() {
@@ -1767,7 +1766,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
 
     private void maybePerformPendingViewportRebind() {
         mainExecutor.execute(() -> {
-            if (!pendingViewportRebind || !isRunning || shouldDeferViewportRebind()) {
+            if (!pendingViewportRebind || !isRunning || stopRequested || shouldDeferViewportRebind()) {
                 return;
             }
             pendingViewportRebind = false;
@@ -3251,32 +3250,51 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
     // Note: We avoid temporary files for EXIF writes. When we transform pixels (resize/crop),
     // we recompress JPEG in-memory and update EXIF info only in the returned JSON, not in the bytes.
 
+    private void finishSampleCapture() {
+        synchronized (captureLock) {
+            pendingSampleCaptures--;
+        }
+        endOperation("captureSample");
+        maybePerformPendingViewportRebind();
+    }
+
     public void captureSample(int quality, final boolean mirrorFrontCamera) {
-        if (sampleImageCapture == null) {
-            if (listener != null) {
-                listener.onSampleTakenError("Camera not ready");
-            }
+        if (IsOperationRunning("captureSample")) {
+            Log.d(TAG, "captureSample: Ignored because stop is pending");
             return;
         }
 
-        if (IsOperationRunning("captureSample")) {
-            Log.d(TAG, "captureSample: Ignored because stop is pending");
+        final ImageCapture capture;
+        synchronized (captureLock) {
+            capture = viewportRebindInFlight ? null : sampleImageCapture;
+            if (capture != null) {
+                pendingSampleCaptures++;
+            }
+        }
+        if (capture == null) {
+            endOperation("captureSample");
+            if (listener != null) {
+                listener.onSampleTakenError("Camera not ready");
+            }
             return;
         }
         Log.d(TAG, "captureSample: Starting sample capture with quality: " + quality + ", mirrorFrontCamera: " + mirrorFrontCamera);
 
         boolean dispatched = false;
         try {
-            sampleImageCapture.takePicture(
+            capture.takePicture(
                 cameraExecutor,
                 new ImageCapture.OnImageCapturedCallback() {
                     @Override
                     public void onError(@NonNull ImageCaptureException exception) {
                         Log.e(TAG, "captureSample: Sample capture failed", exception);
-                        if (listener != null) {
-                            listener.onSampleTakenError("Sample capture failed: " + exception.getMessage());
+                        try {
+                            if (listener != null) {
+                                listener.onSampleTakenError("Sample capture failed: " + exception.getMessage());
+                            }
+                        } finally {
+                            finishSampleCapture();
                         }
-                        endOperation("captureSample");
                     }
 
                     @Override
@@ -3310,8 +3328,11 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                                 listener.onSampleTakenError("Error processing sample: " + e.getMessage());
                             }
                         } finally {
-                            image.close();
-                            endOperation("captureSample");
+                            try {
+                                image.close();
+                            } finally {
+                                finishSampleCapture();
+                            }
                         }
                     }
                 }
@@ -3325,7 +3346,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
             }
         } finally {
             if (!dispatched) {
-                endOperation("captureSample");
+                finishSampleCapture();
             }
         }
     }
