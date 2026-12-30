@@ -1,10 +1,6 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor } from '@capacitor/core';
 
-import type { CameraPreviewPlugin } from './definitions';
-
-const CameraPreview = registerPlugin<CameraPreviewPlugin>('CameraPreview', {
-  web: () => import('./web').then((m) => new m.CameraPreviewWeb()),
-});
+import { CameraPreview } from './plugin';
 
 export * from './definitions';
 export { CameraPreview };

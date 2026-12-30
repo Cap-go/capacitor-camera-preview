@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
 const bootstrapWindow = new Window();
@@ -8,7 +8,7 @@ globalThis.HTMLElement = bootstrapWindow.HTMLElement as unknown as typeof global
 
 const { CameraPreviewSurface } = await import('./surface');
 
-describe('CameraPreviewSurface (web fallback)', () => {
+describe('CameraPreviewSurface', () => {
   let domWindow: Window;
   let originalNavigator: typeof globalThis.navigator;
   let originalRaf: typeof globalThis.requestAnimationFrame;
@@ -35,12 +35,13 @@ describe('CameraPreviewSurface (web fallback)', () => {
   test('starts with getUserMedia, updates position/zoom/flash, and stops tracks cleanly', async () => {
     const requestedConstraints: MediaStreamConstraints[] = [];
     const appliedConstraints: unknown[] = [];
-    let stoppedCount = 0;
+    const stopped: number[] = [];
 
     const makeStream = () => {
+      const index = stopped.push(0) - 1;
       const track = {
         stop: () => {
-          stoppedCount += 1;
+          stopped[index] += 1;
         },
         applyConstraints: async (constraints: unknown) => {
           appliedConstraints.push(constraints);
@@ -89,7 +90,7 @@ describe('CameraPreviewSurface (web fallback)', () => {
     const flash = await surface.setFlash('torch');
     expect(flash).toBe('torch');
     expect(surface.flashMode).toBe('torch');
-    expect(appliedConstraints.length).toBe(2);
+    expect(appliedConstraints).toEqual([{ advanced: [{ zoom: 2.5 }] }, { advanced: [{ zoom: 2.5, torch: true }] }]);
 
     const flipped = await surface.flip();
     expect(flipped).toBe('front');
@@ -97,11 +98,127 @@ describe('CameraPreviewSurface (web fallback)', () => {
     expect(surface.zoom).toBe(1);
     expect(requestedConstraints.length).toBe(2);
     expect((requestedConstraints[1].video as MediaTrackConstraints).facingMode).toBe('user');
-    expect(stoppedCount).toBe(1);
+    expect(stopped).toEqual([1, 0]);
+    expect(appliedConstraints[2]).toEqual({ advanced: [{ torch: true }] });
 
     await surface.stop();
     expect(surface.isRunning).toBe(false);
-    expect(stoppedCount).toBe(2);
+    expect(stopped).toEqual([1, 1]);
+  });
+
+  test('only crops the part of zoom the camera did not apply', async () => {
+    let hardwareZoom = 1;
+    const track = { getSettings: () => ({ zoom: hardwareZoom }), stop: () => undefined };
+    const stream = new domWindow.MediaStream();
+    Object.defineProperty(stream, 'getTracks', { value: () => [track] });
+    Object.defineProperty(stream, 'getVideoTracks', { value: () => [track] });
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { mediaDevices: { getUserMedia: async () => stream } },
+    });
+    let draw!: FrameRequestCallback;
+    globalThis.requestAnimationFrame = (callback) => {
+      draw = callback;
+      return 1;
+    };
+    const widths: number[] = [];
+    const canvas = document.createElement('canvas');
+    const context = {
+      save: () => undefined,
+      restore: () => undefined,
+      drawImage: (_video: unknown, _left: number, _top: number, width: number) => widths.push(width),
+    };
+    Object.defineProperty(canvas, 'getContext', { value: () => context });
+    const surface = new CameraPreviewSurface(canvas, { width: 640, zoom: 2 });
+    const ready = spyOn(domWindow.HTMLVideoElement.prototype, 'play').mockImplementation(async function (
+      this: HTMLVideoElement,
+    ) {
+      Object.defineProperty(this, 'readyState', { value: 2 });
+    });
+    try {
+      await surface.start();
+      draw(0);
+      hardwareZoom = 2;
+      draw(1);
+      expect(widths).toEqual([320, 640]);
+    } finally {
+      ready.mockRestore();
+      await surface.stop();
+    }
+  });
+
+  test('discards late acquisitions and allows retry after a failed flip', async () => {
+    let finish!: (stream: MediaStream) => void;
+    const pending = new Promise<MediaStream>((resolve) => {
+      finish = resolve;
+    });
+    const stopped = [0, 0, 0];
+    const makeStream = (index: number) => {
+      const stream = new domWindow.MediaStream();
+      Object.defineProperty(stream, 'getTracks', { value: () => [{ stop: () => stopped[index]++ }] });
+      return stream as unknown as MediaStream;
+    };
+    const requests = [
+      () => pending,
+      () => Promise.resolve(makeStream(1)),
+      () => Promise.reject(new Error('busy')),
+      () => Promise.resolve(makeStream(2)),
+    ];
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { mediaDevices: { getUserMedia: () => requests.shift()!() } },
+    });
+    const errors: Error[] = [];
+    const surface = new CameraPreviewSurface(document.createElement('canvas'), {
+      onError: (error) => errors.push(error),
+    });
+    const first = surface.start();
+    await surface.stop();
+    await surface.start();
+    finish(makeStream(0));
+    await first;
+    expect(stopped).toEqual([1, 0, 0]);
+    await expect(surface.flip()).rejects.toThrow('busy');
+    expect(surface.isRunning).toBe(false);
+    expect(errors.map((error) => error.message)).toEqual(['busy']);
+    await surface.start();
+    await surface.stop();
+    expect(stopped).toEqual([1, 1, 1]);
+  });
+
+  test('serializes native stop with startup and cleans up rejected starts', async () => {
+    const { Capacitor } = await import('@capacitor/core');
+    const { NativeSurfaceClient } = await import('@capgo/capacitor-native-surface');
+    const platform = spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const start = spyOn(NativeSurfaceClient.prototype, 'start')
+      .mockReturnValueOnce(pending)
+      .mockRejectedValueOnce(new Error('renderer failed'))
+      .mockResolvedValue(undefined);
+    const stop = spyOn(NativeSurfaceClient.prototype, 'stop').mockResolvedValue(undefined);
+    try {
+      const surface = new CameraPreviewSurface(document.createElement('canvas'));
+      const starting = surface.start();
+      const stopping = surface.stop();
+      await Promise.resolve();
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(stop).toHaveBeenCalledTimes(0);
+      finish();
+      await Promise.all([starting, stopping]);
+      expect(stop).toHaveBeenCalledTimes(1);
+      await expect(surface.start()).rejects.toThrow('renderer failed');
+      expect(stop).toHaveBeenCalledTimes(2);
+      await surface.start();
+      await surface.stop();
+      expect(stop).toHaveBeenCalledTimes(3);
+    } finally {
+      platform.mockRestore();
+      start.mockRestore();
+      stop.mockRestore();
+    }
   });
 
   test('clamps zoom bounds and surfaces error when getUserMedia is unavailable', async () => {

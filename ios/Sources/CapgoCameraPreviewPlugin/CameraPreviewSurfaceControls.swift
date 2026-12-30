@@ -162,14 +162,14 @@ extension CameraPreviewSurfaceProducer {
             stateLock.unlock()
             return
         }
-        let maxZoom = min(device.activeFormat.videoMaxZoomFactor, 10.0)
-        let clamped = max(1.0, min(zoomFactor, maxZoom))
+        let maxZoom = min(device.maxAvailableVideoZoomFactor, 10.0)
+        let clamped = max(device.minAvailableVideoZoomFactor, max(1, min(zoomFactor, maxZoom)))
         do {
             try device.lockForConfiguration()
             device.videoZoomFactor = clamped
             device.unlockForConfiguration()
             stateLock.lock()
-            currentZoomFactor = clamped
+            currentZoomFactor = device.videoZoomFactor
             stateLock.unlock()
         } catch {
             return
@@ -205,9 +205,35 @@ extension CameraPreviewSurfaceProducer {
         }
     }
 
+    private var outputRotation: Int {
+        guard let connection = videoConnection else { return 0 }
+        if #available(iOS 17.0, *) {
+            return Int(connection.videoRotationAngle.rounded()) % 360
+        }
+        switch connection.videoOrientation {
+        case .portrait: return 90
+        case .portraitUpsideDown: return 270
+        case .landscapeLeft: return 180
+        default: return 0
+        }
+    }
+
+    static func devicePoint(pointX: CGFloat, pointY: CGFloat, clockwise: Int, mirrored: Bool) -> CGPoint {
+        let horizontal = mirrored ? 1 - pointX : pointX
+        switch clockwise {
+        case 90: return CGPoint(x: pointY, y: 1 - horizontal)
+        case 180: return CGPoint(x: 1 - horizontal, y: 1 - pointY)
+        case 270: return CGPoint(x: 1 - pointY, y: horizontal)
+        default: return CGPoint(x: horizontal, y: pointY)
+        }
+    }
+
     func focusAt(pointX: CGFloat, pointY: CGFloat) {
         guard let device = currentDevice else { return }
-        let focusPoint = CGPoint(x: pointX, y: pointY)
+        let focusPoint = Self.devicePoint(
+            pointX: pointX, pointY: pointY, clockwise: outputRotation,
+            mirrored: videoConnection?.isVideoMirrored == true
+        )
         do {
             try device.lockForConfiguration()
             if device.isFocusPointOfInterestSupported {

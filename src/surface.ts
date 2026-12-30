@@ -2,6 +2,8 @@ import { Capacitor } from '@capacitor/core';
 import { NativeSurfaceClient } from '@capgo/capacitor-native-surface';
 import type { SurfaceTelemetry } from '@capgo/capacitor-native-surface';
 
+import { CameraPreview } from './plugin';
+
 export type CameraPreviewSurfacePosition = 'rear' | 'front';
 
 export type CameraPreviewSurfaceFlashMode = 'off' | 'on' | 'auto' | 'torch';
@@ -52,7 +54,8 @@ export interface CameraPreviewSurfaceOptions {
   /**
    * Run WebSocket + WebCodecs + WebGL2 decoding inside an OffscreenCanvas worker when supported.
    *
-   * @default true
+   * A transferred canvas cannot be restarted. Create a fresh canvas and surface after stop.
+   * @default false
    */
   useWorker?: boolean;
   /**
@@ -91,12 +94,16 @@ export interface CameraPreviewSurfaceOptions {
  * `navigator.mediaDevices.getUserMedia` on the web.
  */
 export class CameraPreviewSurface {
+  private static readonly workerCanvases = new WeakSet<HTMLCanvasElement>();
   public readonly surfaceId: string;
 
   private readonly canvas: HTMLCanvasElement;
   private readonly options: CameraPreviewSurfaceOptions;
 
   private client: NativeSurfaceClient | null = null;
+  private nativeLifecycle = Promise.resolve();
+  private webGeneration = 0;
+  private webConstraints: Record<string, unknown> = {};
   private webStream: MediaStream | null = null;
   private webVideo: HTMLVideoElement | null = null;
   private webRaf: number | null = null;
@@ -141,14 +148,27 @@ export class CameraPreviewSurface {
     return this._lastTelemetry;
   }
 
+  private queueNative(operation: () => Promise<void>): Promise<void> {
+    const pending = this.nativeLifecycle.then(operation);
+    this.nativeLifecycle = pending.catch(() => undefined);
+    return pending;
+  }
+
   public async start(): Promise<void> {
-    if (this._running) {
+    if (!Capacitor.isNativePlatform()) {
+      if (!this._running) await this.startWebCamera();
       return;
     }
-    this._running = true;
-
-    if (Capacitor.isNativePlatform()) {
+    return this.queueNative(async () => {
+      if (this._running) return;
       try {
+        if (Capacitor.getPlatform() === 'android') {
+          const status = await CameraPreview.requestPermissions({ disableAudio: true });
+          if (status.camera !== 'granted') throw new Error('Grant camera permission before starting the preview');
+        }
+        if (CameraPreviewSurface.workerCanvases.has(this.canvas)) {
+          throw new Error('Worker rendering requires a fresh canvas');
+        }
         const client = new NativeSurfaceClient(this.canvas, {
           surfaceId: this.surfaceId,
           producer: 'camera-preview',
@@ -157,7 +177,7 @@ export class CameraPreviewSurface {
           fps: this.options.fps ?? 60,
           bitrate: this.options.bitrate ?? 12_000_000,
           alpha: false,
-          useWorker: this.options.useWorker ?? true,
+          useWorker: this.options.useWorker ?? false,
           forwardInput: this.options.forwardInput ?? true,
           autoResize: this.options.autoResize ?? false,
           options: {
@@ -175,37 +195,26 @@ export class CameraPreviewSurface {
           },
         });
         this.client = client;
+        if (this.options.useWorker) CameraPreviewSurface.workerCanvases.add(this.canvas);
         await client.start();
+        this._running = true;
       } catch (error) {
-        this._running = false;
+        await this.client?.stop().catch(() => undefined);
         this.client = null;
         throw error;
       }
-      return;
-    }
-
-    try {
-      await this.startWebCamera();
-    } catch (error) {
-      this._running = false;
-      const err = error instanceof Error ? error : new Error(String(error));
-      this.options.onError?.(err);
-      throw err;
-    }
+    });
   }
 
   public async stop(): Promise<void> {
-    if (!this._running && !this.client && !this.webStream) {
-      return;
+    if (Capacitor.isNativePlatform()) {
+      return this.queueNative(async () => {
+        this._running = false;
+        await this.client?.stop();
+        this.client = null;
+      });
     }
     this._running = false;
-
-    if (this.client) {
-      const activeClient = this.client;
-      this.client = null;
-      await activeClient.stop();
-    }
-
     this.stopWebCamera();
   }
 
@@ -292,6 +301,21 @@ export class CameraPreviewSurface {
   }
 
   private async startWebCamera(): Promise<void> {
+    const generation = ++this.webGeneration;
+    this._running = true;
+    try {
+      await this.acquireWebCamera(generation);
+    } catch (error) {
+      if (generation !== this.webGeneration) return;
+      this._running = false;
+      this.stopWebCamera();
+      const err = error instanceof Error ? error : new Error(String(error));
+      this.options.onError?.(err);
+      throw err;
+    }
+  }
+
+  private async acquireWebCamera(generation: number): Promise<void> {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       throw new Error('navigator.mediaDevices.getUserMedia is not available in this browser');
     }
@@ -314,42 +338,40 @@ export class CameraPreviewSurface {
       audio: false,
     });
 
-    if (!this._running) {
+    if (generation !== this.webGeneration) {
       stream.getTracks().forEach((track) => track.stop());
       return;
     }
 
+    this.webStream = stream;
     const video = document.createElement('video');
     video.muted = true;
     video.playsInline = true;
     video.autoplay = true;
     video.srcObject = stream;
 
-    this.webStream = stream;
     this.webVideo = video;
 
-    try {
-      await video.play();
-    } catch {
-      // Some environments require user gesture or resolve synchronously once metadata loads
-    }
-
+    await video.play();
+    if (generation !== this.webGeneration) return;
     if (this._flashMode === 'on' || this._flashMode === 'torch') {
       await this.applyWebTrackConstraint({ torch: true });
+      if (generation !== this.webGeneration) return;
     }
     if (this._zoom > 1) {
       await this.applyWebTrackConstraint({ zoom: this._zoom });
+      if (generation !== this.webGeneration) return;
     }
 
     this.webFrameCount = 0;
     this.webFrameSeq = 0;
     this.webLastStatsTime = performance.now();
-    this.scheduleWebFrame();
+    this.scheduleWebFrame(generation);
   }
 
-  private scheduleWebFrame(): void {
+  private scheduleWebFrame(generation: number): void {
     const draw = () => {
-      if (!this._running || !this.webVideo) {
+      if (generation !== this.webGeneration || !this.webVideo) {
         return;
       }
 
@@ -364,7 +386,9 @@ export class CameraPreviewSurface {
         }
         const ctx = this.canvas.getContext('2d');
         if (ctx && video.readyState >= 2) {
-          const zoom = Math.max(1, this._zoom);
+          const track = this.webStream?.getVideoTracks()[0];
+          const settings = track?.getSettings?.() as (MediaTrackSettings & { zoom?: number }) | undefined;
+          const zoom = Math.max(1, this._zoom / (settings?.zoom || 1));
           const cropW = srcWidth / zoom;
           const cropH = srcHeight / zoom;
           const cropX = (srcWidth - cropW) * 0.5;
@@ -382,7 +406,7 @@ export class CameraPreviewSurface {
         }
       }
 
-      this.webRaf = requestAnimationFrame(draw);
+      if (generation === this.webGeneration) this.webRaf = requestAnimationFrame(draw);
     };
 
     this.webRaf = requestAnimationFrame(draw);
@@ -420,13 +444,16 @@ export class CameraPreviewSurface {
       return;
     }
     try {
-      await track.applyConstraints({ advanced: [constraint as MediaTrackConstraintSet] });
+      this.webConstraints = { ...this.webConstraints, ...constraint };
+      await track.applyConstraints({ advanced: [this.webConstraints as MediaTrackConstraintSet] });
     } catch {
       // Unsupported constraint on desktop browser — ignore cleanly
     }
   }
 
   private stopWebCamera(): void {
+    this.webGeneration++;
+    this.webConstraints = {};
     if (this.webRaf !== null) {
       cancelAnimationFrame(this.webRaf);
       this.webRaf = null;

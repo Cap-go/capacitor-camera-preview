@@ -180,3 +180,14 @@ final class AspectRatioLayoutTests: XCTestCase {
         )
     }
 }
+
+final class SurfaceFocusTests: XCTestCase {
+    func testInverseOutputTransform() {
+        let point = CameraPreviewSurfaceProducer.devicePoint
+        XCTAssertEqual(point(0.25, 0.125, 0, false), CGPoint(x: 0.25, y: 0.125))
+        XCTAssertEqual(point(0.25, 0.125, 90, false), CGPoint(x: 0.125, y: 0.75))
+        XCTAssertEqual(point(0.25, 0.125, 90, true), CGPoint(x: 0.125, y: 0.25))
+        XCTAssertEqual(point(0.25, 0.125, 180, false), CGPoint(x: 0.75, y: 0.875))
+        XCTAssertEqual(point(0.25, 0.125, 270, true), CGPoint(x: 0.875, y: 0.75))
+    }
+}

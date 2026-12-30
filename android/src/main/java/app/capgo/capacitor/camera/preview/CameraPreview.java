@@ -36,9 +36,6 @@ import app.capgo.capacitor.camera.preview.model.CameraDevice;
 import app.capgo.capacitor.camera.preview.model.CameraSessionConfiguration;
 import app.capgo.capacitor.camera.preview.model.LensInfo;
 import app.capgo.capacitor.camera.preview.model.ZoomFactors;
-import app.capgo.nativesurface.core.NativeSurfaceManager;
-import app.capgo.nativesurface.core.NativeSurfaceProducerFactory;
-import app.capgo.nativesurface.core.NativeSurfaceRegistry;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Logger;
@@ -79,14 +76,7 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
     @Override
     public void load() {
         registerScreenLockReceiver();
-        Context appContext = getContext() != null ? getContext().getApplicationContext() : null;
-        if (appContext != null) {
-            NativeSurfaceManager.setApplicationContext(appContext);
-        }
-        NativeSurfaceRegistry.registerProducer(
-            "camera-preview",
-            (NativeSurfaceProducerFactory) () -> new CameraPreviewSurfaceProducer(appContext)
-        );
+        CameraSurfaceRegistration.register(getContext());
     }
 
     @Override

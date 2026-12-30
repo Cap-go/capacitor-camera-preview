@@ -475,6 +475,15 @@ If you only need one isolated capability from this plugin without the full featu
 
 ## GPU-to-Canvas Camera Mode (NativeSurface Mode A)
 
+Install `@capgo/capacitor-native-surface` directly in your app so Capacitor discovers the native plugin. If you use `includePlugins`, include both packages. Android apps using only the standard camera API can skip this step.
+
+```sh
+npm install @capgo/capacitor-native-surface@^9
+npx cap sync
+```
+
+By default the canvas can restart after stopping. Opting into `useWorker: true` requires a new canvas and surface for each start.
+
 Render the live native camera directly inside a DOM `<canvas>` using `@capgo/capacitor-native-surface` with zero transparent-WebView hacks, full CSS `border-radius`, scrolling, and HTML modals on top:
 
 ```ts

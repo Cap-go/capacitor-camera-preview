@@ -179,14 +179,12 @@ public final class CameraPreviewSurfaceProducer:
         let rawValue = payload["level"] ?? payload["zoom"] ?? "1"
         let requested = Double(rawValue) ?? 1.0
         let safeZoom = requested.isFinite ? max(1.0, min(requested, 10.0)) : 1.0
-        stateLock.lock()
-        currentZoomFactor = CGFloat(safeZoom)
-        stateLock.unlock()
-
-        sessionQueue.async { [weak self] in
-            self?.applyZoomFactor(CGFloat(safeZoom))
+        return sessionQueue.sync {
+            applyZoomFactor(CGFloat(safeZoom))
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            return ["zoom": Double(currentDevice?.videoZoomFactor ?? currentZoomFactor)]
         }
-        return ["zoom": safeZoom]
     }
 
     func handleFocusCommand(payload: [String: String]) -> [String: Any] {

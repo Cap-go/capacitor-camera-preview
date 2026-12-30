@@ -39,8 +39,6 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import kotlin.Unit;
@@ -48,8 +46,8 @@ import kotlin.jvm.functions.Function0;
 
 /**
  * Zero-copy CameraX {@link Preview} producer ({@code camera-preview}) for {@code @capgo/capacitor-native-surface}.
- * Binds CameraX directly to the hardware MediaCodec input {@link Surface}, falling back to a live
- * SMPTE color-bar stream when running on an emulator or device without camera access.
+ * Transforms camera frames on the GPU into the hardware MediaCodec input {@link Surface}, falling back to a live
+ * SMPTE color-bar stream when running on an emulator or device without a camera.
  */
 public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
 
@@ -98,7 +96,10 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
     private volatile Function0<Unit> onFrameSubmitted;
 
     @Nullable
-    private ExecutorService cameraExecutor;
+    private Preview boundPreview;
+
+    @Nullable
+    private volatile CameraSurfaceRenderer renderer;
 
     @Nullable
     private SurfaceLifecycleOwner lifecycleOwner;
@@ -145,28 +146,15 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
         this.currentFlashMode = flashOpt != null ? flashOpt.toLowerCase(Locale.ROOT) : "off";
         this.currentZoomRatio = parseZoom(options.get("zoom"), 1.0f);
 
-        this.cameraExecutor = Executors.newSingleThreadExecutor();
         startCameraOrFallback();
     }
 
     @Override
     public void stop() {
         running.set(false);
-        stopFallbackThread();
-
         Runnable tearDown = () -> {
-            if (camera != null) {
-                try {
-                    camera.getCameraControl().enableTorch(false);
-                } catch (Throwable ignored) {}
-                camera = null;
-            }
-            if (cameraProvider != null) {
-                try {
-                    cameraProvider.unbindAll();
-                } catch (Throwable ignored) {}
-                cameraProvider = null;
-            }
+            unbindPreview();
+            cameraProvider = null;
             if (lifecycleOwner != null) {
                 try {
                     lifecycleOwner.moveToState(Lifecycle.State.DESTROYED);
@@ -186,17 +174,17 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
                     latch.countDown();
                 }
             });
-            try {
-                latch.await(300, TimeUnit.MILLISECONDS);
-            } catch (InterruptedException ignored) {
-                Thread.currentThread().interrupt();
+            boolean interrupted = false;
+            while (latch.getCount() != 0) {
+                try {
+                    latch.await();
+                } catch (InterruptedException ignored) {
+                    interrupted = true;
+                }
             }
+            if (interrupted) Thread.currentThread().interrupt();
         }
-
-        if (cameraExecutor != null) {
-            cameraExecutor.shutdownNow();
-            cameraExecutor = null;
-        }
+        stopFallbackThread();
         inputSurface = null;
         onFrameSubmitted = null;
     }
@@ -287,9 +275,8 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
         }
         boolean hasPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
         if (!hasPermission) {
-            Log.w(TAG, "Camera permission not granted; falling back to synthetic test stream");
-            startFallbackRenderer();
-            return;
+            running.set(false);
+            throw new SecurityException("Grant camera permission before starting the preview");
         }
 
         try {
@@ -318,8 +305,8 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
         }
         ProcessCameraProvider provider = cameraProvider;
         NativeSurfaceConfig activeConfig = config;
-        ExecutorService executor = cameraExecutor;
-        if (provider == null || activeConfig == null || executor == null) {
+        unbindPreview();
+        if (provider == null || activeConfig == null) {
             startFallbackRenderer();
             return;
         }
@@ -349,24 +336,29 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
             .build();
 
         Preview preview = new Preview.Builder().setResolutionSelector(resolutionSelector).build();
-        preview.setSurfaceProvider(executor, (surfaceRequest) -> {
+        final boolean front = lensFacing == CameraSelector.LENS_FACING_FRONT;
+        preview.setSurfaceProvider(mainHandler::post, (request) -> {
             Surface target = inputSurface;
-            if (!running.get() || target == null || !target.isValid()) {
-                surfaceRequest.willNotProvideSurface();
+            Function0<Unit> callback = onFrameSubmitted;
+            if (!running.get() || preview != boundPreview || camera == null || target == null || !target.isValid() || callback == null) {
+                request.willNotProvideSurface();
                 return;
             }
-            surfaceRequest.provideSurface(target, executor, (result) -> {
-                // Surface released when stopping or rebinding
-            });
-            Function0<Unit> callback = onFrameSubmitted;
-            if (callback != null) {
-                callback.invoke();
-            }
+            if (renderer != null) renderer.close();
+            renderer = new CameraSurfaceRenderer(
+                request,
+                target,
+                activeConfig.getAlignedWidth(),
+                activeConfig.getAlignedHeight(),
+                camera.getCameraInfo().getSensorRotationDegrees(),
+                front,
+                callback::invoke
+            );
         });
 
         try {
-            provider.unbindAll();
             camera = provider.bindToLifecycle(lifecycleOwner, selector, preview);
+            boundPreview = preview;
             applyZoom(currentZoomRatio);
             applyFlash(currentFlashMode);
         } catch (Throwable t) {
@@ -374,6 +366,17 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
             camera = null;
             startFallbackRenderer();
         }
+    }
+
+    private void unbindPreview() {
+        Preview previous = boundPreview;
+        boundPreview = null;
+        camera = null;
+        if (renderer != null) {
+            renderer.close();
+            renderer = null;
+        }
+        if (cameraProvider != null && previous != null) cameraProvider.unbind(previous);
     }
 
     @Nullable
@@ -430,7 +433,10 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
         }
         try {
             SurfaceOrientedMeteringPointFactory factory = new SurfaceOrientedMeteringPointFactory(1.0f, 1.0f);
-            MeteringPoint point = factory.createPoint(pointX, pointY);
+            CameraSurfaceRenderer activeRenderer = renderer;
+            if (activeRenderer == null) return;
+            float[] location = activeRenderer.cameraPoint(pointX, pointY);
+            MeteringPoint point = factory.createPoint(location[0], location[1]);
             FocusMeteringAction action = new FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF | FocusMeteringAction.FLAG_AE)
                 .setAutoCancelDuration(3, TimeUnit.SECONDS)
                 .build();
@@ -458,7 +464,7 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
             scanPaint.setColor(Color.WHITE);
             int frameIndex = 0;
 
-            while (running.get() && targetSurface.isValid()) {
+            while (running.get() && !Thread.currentThread().isInterrupted() && targetSurface.isValid()) {
                 long frameStart = System.nanoTime();
                 Canvas canvas = null;
                 try {
@@ -525,12 +531,20 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
         fallbackThread = null;
         if (thread != null) {
             thread.interrupt();
+            joinThread(thread);
+        }
+    }
+
+    static void joinThread(Thread thread) {
+        boolean interrupted = false;
+        while (thread.isAlive()) {
             try {
-                thread.join(300);
+                thread.join();
             } catch (InterruptedException ignored) {
-                Thread.currentThread().interrupt();
+                interrupted = true;
             }
         }
+        if (interrupted) Thread.currentThread().interrupt();
     }
 
     @Nullable
