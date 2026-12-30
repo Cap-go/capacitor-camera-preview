@@ -47,7 +47,6 @@ import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import kotlin.Unit;
 import kotlin.jvm.functions.Function0;
@@ -58,8 +57,6 @@ import kotlin.jvm.functions.Function0;
  * SMPTE color-bar stream when running on an emulator or device without a camera.
  */
 public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
-
-    private static final int SHUTDOWN_TIMEOUT_MS = 1500;
 
     @Nullable
     private DisplayManager displayManager;
@@ -197,32 +194,40 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
     @Override
     public void stop() {
         running.set(false);
-        Runnable tearDown = () -> {
-            unbindPreview();
-            cameraProvider = null;
-            if (lifecycleOwner != null) {
-                LifecycleOwner activity = host.get();
-                if (activity != null) activity.getLifecycle().removeObserver(lifecycleOwner);
-                try {
-                    lifecycleOwner.moveToState(Lifecycle.State.DESTROYED);
-                } catch (Throwable ignored) {}
-                lifecycleOwner = null;
-            }
-        };
-
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            tearDown.run();
-        } else {
-            FutureTask<Void> task = new FutureTask<>(tearDown, null);
-            if (!mainHandler.post(task)) throw new IllegalStateException("Camera teardown could not be scheduled");
+        // NativeSurfaceSession releases the encoder immediately after stop returns.
+        // Never abandon a queued teardown on timeout or interruption.
+        FutureTask<Void> task = new FutureTask<>(() -> {
             try {
-                task.get(SHUTDOWN_TIMEOUT_MS * 2L, TimeUnit.MILLISECONDS);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException("Camera teardown interrupted", interrupted);
-            } catch (ExecutionException | TimeoutException error) {
-                throw new IllegalStateException("Camera teardown did not complete", error);
+                detachCamera();
+            } finally {
+                cameraProvider = null;
+                if (lifecycleOwner != null) {
+                    SurfaceLifecycleOwner owner = lifecycleOwner;
+                    lifecycleOwner = null;
+                    LifecycleOwner activity = host.get();
+                    if (activity != null) activity.getLifecycle().removeObserver(owner);
+                    owner.moveToState(Lifecycle.State.DESTROYED);
+                }
             }
+        }, null);
+        if (Looper.myLooper() == Looper.getMainLooper() || !mainHandler.post(task)) task.run();
+        boolean interrupted = false;
+        while (true) {
+            try {
+                task.get();
+                break;
+            } catch (InterruptedException retry) {
+                interrupted = true;
+            } catch (ExecutionException error) {
+                Log.e(TAG, "Camera cleanup failed", error.getCause());
+                break;
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
+        // Wait on the calling thread, keeping the UI free while the GL worker drains.
+        if (renderer != null) {
+            renderer.closeAndWait();
+            renderer = null;
         }
         stopFallbackThread();
         inputSurface = null;
@@ -420,7 +425,13 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
                 activeConfig.getAlignedHeight(),
                 camera.getCameraInfo().getSensorRotationDegrees(),
                 front,
-                callback::invoke
+                callback::invoke,
+                (failed) ->
+                    mainHandler.post(() -> {
+                        if (!running.get() || renderer != failed) return;
+                        unbindPreview();
+                        startFallbackRenderer();
+                    })
             );
         });
 
@@ -443,18 +454,22 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
     }
 
     private void unbindPreview() {
-        if (displayManager != null) {
-            displayManager.unregisterDisplayListener(rotationListener);
-            displayManager = null;
-        }
-        Preview previous = boundPreview;
-        boundPreview = null;
-        camera = null;
-        if (cameraProvider != null && previous != null) cameraProvider.unbind(previous);
+        detachCamera();
         if (renderer != null) {
             renderer.close();
             renderer = null;
         }
+    }
+
+    private void detachCamera() {
+        Preview previous = boundPreview;
+        boundPreview = null;
+        camera = null;
+        if (displayManager != null) {
+            displayManager.unregisterDisplayListener(rotationListener);
+            displayManager = null;
+        }
+        if (cameraProvider != null && previous != null) cameraProvider.unbind(previous);
     }
 
     @Nullable
@@ -608,19 +623,32 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
         Thread thread = fallbackThread;
         if (thread != null) {
             thread.interrupt();
-            joinThread(thread);
+            if (running.get()) joinThread(thread);
+            else awaitTermination(thread);
             fallbackThread = null;
         }
     }
 
     static void joinThread(Thread thread) {
         try {
-            thread.join(SHUTDOWN_TIMEOUT_MS);
+            thread.join(1500);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted while stopping " + thread.getName(), interrupted);
         }
         if (thread.isAlive()) throw new IllegalStateException("Timed out stopping " + thread.getName());
+    }
+
+    static void awaitTermination(Thread thread) {
+        boolean interrupted = false;
+        while (thread.isAlive()) {
+            try {
+                thread.join();
+            } catch (InterruptedException retry) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
     }
 
     @Nullable

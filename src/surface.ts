@@ -1,13 +1,14 @@
 import { Capacitor } from '@capacitor/core';
 import type { NativeSurfaceClient, SurfaceTelemetry } from '@capgo/capacitor-native-surface';
 
+import type { CameraPreviewSurfaceRenderingOptions } from './definitions';
 import { CameraPreview } from './plugin';
 
 export type CameraPreviewSurfacePosition = 'rear' | 'front';
 
 export type CameraPreviewSurfaceFlashMode = 'off' | 'on' | 'auto' | 'torch';
 
-export interface CameraPreviewSurfaceOptions {
+export interface CameraPreviewSurfaceOptions extends CameraPreviewSurfaceRenderingOptions {
   /**
    * Camera facing direction.
    *
@@ -50,13 +51,6 @@ export interface CameraPreviewSurfaceOptions {
    * Optional custom surface identifier.
    */
   surfaceId?: string;
-  /**
-   * Run WebSocket + WebCodecs + WebGL2 decoding inside an OffscreenCanvas worker when supported.
-   *
-   * A transferred canvas cannot be restarted. Create a fresh canvas and surface after stop.
-   * @default false
-   */
-  useWorker?: boolean;
   /**
    * Forward pointer/pinch events on the canvas to the native camera producer (tap-to-focus & pinch-to-zoom).
    *
@@ -445,7 +439,8 @@ export class CameraPreviewSurface {
     }
     try {
       this.webConstraints = { ...this.webConstraints, ...constraint };
-      await track.applyConstraints({ advanced: [this.webConstraints as MediaTrackConstraintSet] });
+      const advanced = Object.entries(this.webConstraints).map(([key, value]) => ({ [key]: value }));
+      await track.applyConstraints({ advanced });
     } catch {
       // Unsupported constraint on desktop browser — ignore cleanly
     }

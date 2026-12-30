@@ -18,6 +18,7 @@ import android.util.Log;
 import android.util.Size;
 import android.view.Surface;
 import androidx.camera.core.SurfaceRequest;
+import java.util.function.Consumer;
 
 /** Owns the encoder EGL window on a dedicated thread. CameraX only ever owns the texture input. */
 final class CameraSurfaceRenderer {
@@ -50,17 +51,22 @@ final class CameraSurfaceRenderer {
         int height,
         int sensorRotation,
         boolean front,
-        Runnable submitted
+        Runnable submitted,
+        Consumer<CameraSurfaceRenderer> onFailure
     ) {
         thread.start();
         handler = new Handler(thread.getLooper());
         handler.post(() -> {
+            SurfaceTexture pendingTexture = null;
+            Surface pendingInput = null;
             try {
                 initialize(encoder, width, height);
                 Size size = request.getResolution();
-                SurfaceTexture texture = new SurfaceTexture(createTexture());
+                pendingTexture = new SurfaceTexture(createTexture());
+                SurfaceTexture texture = pendingTexture;
                 texture.setDefaultBufferSize(size.getWidth(), size.getHeight());
-                Surface input = new Surface(texture);
+                pendingInput = new Surface(texture);
+                Surface input = pendingInput;
                 request.setTransformationInfoListener(handler::post, (info) -> configure(size, info, width, height, sensorRotation, front));
                 texture.setOnFrameAvailableListener((frame) -> {
                     if (closed) return;
@@ -84,7 +90,12 @@ final class CameraSurfaceRenderer {
                 });
             } catch (RuntimeException error) {
                 Log.e("CameraPreview-GL", "Could not initialize encoder renderer", error);
+                if (pendingInput != null) pendingInput.release();
+                if (pendingTexture != null) pendingTexture.release();
                 request.willNotProvideSurface();
+                closed = true;
+                releaseOnRenderThread();
+                onFailure.accept(this);
             }
         });
     }
@@ -197,8 +208,23 @@ final class CameraSurfaceRenderer {
     }
 
     void close() {
+        requestClose();
+        CameraPreviewSurfaceProducer.joinThread(thread);
+    }
+
+    void closeAndWait() {
+        requestClose();
+        CameraPreviewSurfaceProducer.awaitTermination(thread);
+    }
+
+    private void requestClose() {
+        if (closed) return;
         closed = true;
-        handler.post(() -> {
+        handler.post(this::releaseOnRenderThread);
+    }
+
+    private void releaseOnRenderThread() {
+        try {
             if (display != EGL_NO_DISPLAY) {
                 eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
                 if (window != EGL_NO_SURFACE) eglDestroySurface(display, window);
@@ -206,8 +232,8 @@ final class CameraSurfaceRenderer {
                 eglReleaseThread();
                 eglTerminate(display);
             }
+        } finally {
             thread.quit();
-        });
-        CameraPreviewSurfaceProducer.joinThread(thread);
+        }
     }
 }

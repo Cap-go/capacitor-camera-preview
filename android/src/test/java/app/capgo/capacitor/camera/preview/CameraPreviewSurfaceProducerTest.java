@@ -2,14 +2,18 @@ package app.capgo.capacitor.camera.preview;
 
 import static org.junit.Assert.assertEquals;
 
+import android.os.Looper;
 import android.util.Size;
 import androidx.annotation.NonNull;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleOwner;
 import androidx.lifecycle.LifecycleRegistry;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
@@ -22,6 +26,26 @@ public class CameraPreviewSurfaceProducerTest implements LifecycleOwner {
     @NonNull
     public Lifecycle getLifecycle() {
         return host;
+    }
+
+    @Test
+    public void interruptedStopWaitsForMainThreadAndRestoresInterrupt() throws Exception {
+        CameraPreviewSurfaceProducer producer = new CameraPreviewSurfaceProducer(null);
+        FutureTask<Boolean> stop = new FutureTask<>(() -> {
+            Thread.currentThread().interrupt();
+            producer.stop();
+            return Thread.currentThread().isInterrupted();
+        });
+        Thread worker = new Thread(stop);
+        worker.start();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (worker.getState() != Thread.State.WAITING && !stop.isDone() && System.nanoTime() < deadline) {
+            Thread.sleep(1);
+        }
+        boolean waiting = !stop.isDone();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(true, stop.get(5, TimeUnit.SECONDS));
+        assertEquals(true, waiting);
     }
 
     @Test

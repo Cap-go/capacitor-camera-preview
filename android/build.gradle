@@ -44,6 +44,11 @@ android {
                 java.exclude '**/CameraPreviewSurfaceProducer.java', '**/CameraSurfaceRenderer.java'
             }
         }
+        test {
+            if (!nativeSurface) {
+                java.exclude '**/CameraPreviewSurfaceProducerTest.java'
+            }
+        }
     }
     lint {
         abortOnError = false

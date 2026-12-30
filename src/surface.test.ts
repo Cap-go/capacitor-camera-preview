@@ -90,7 +90,7 @@ describe('CameraPreviewSurface', () => {
     const flash = await surface.setFlash('torch');
     expect(flash).toBe('torch');
     expect(surface.flashMode).toBe('torch');
-    expect(appliedConstraints).toEqual([{ advanced: [{ zoom: 2.5 }] }, { advanced: [{ zoom: 2.5, torch: true }] }]);
+    expect(appliedConstraints).toEqual([{ advanced: [{ zoom: 2.5 }] }, { advanced: [{ zoom: 2.5 }, { torch: true }] }]);
 
     const flipped = await surface.flip();
     expect(flipped).toBe('front');
@@ -100,6 +100,10 @@ describe('CameraPreviewSurface', () => {
     expect((requestedConstraints[1].video as MediaTrackConstraints).facingMode).toBe('user');
     expect(stopped).toEqual([1, 0]);
     expect(appliedConstraints[2]).toEqual({ advanced: [{ torch: true }] });
+
+    await surface.setZoom(10);
+    await surface.setFlash('off');
+    expect(appliedConstraints.at(-1)).toEqual({ advanced: [{ torch: false }, { zoom: 10 }] });
 
     await surface.stop();
     expect(surface.isRunning).toBe(false);
