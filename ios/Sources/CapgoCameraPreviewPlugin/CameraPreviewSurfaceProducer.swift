@@ -169,7 +169,7 @@ public final class CameraPreviewSurfaceProducer:
                     ? (current == .front ? .back : .front)
                     : parsePosition(requested)
                 guard let device = Self.camera(for: next) else {
-                    return ["error": "Requested camera is unavailable"]
+                    return ["error": "Requested camera is unavailable", "recoverable": true]
                 }
 
                 stateLock.lock()

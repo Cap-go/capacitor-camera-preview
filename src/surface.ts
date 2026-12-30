@@ -231,9 +231,11 @@ export class CameraPreviewSurface {
         if (this.client) {
           const { result } = await this.client.sendCommand('flip', { position: next });
           if (typeof result?.error === 'string') {
-            this._running = false;
-            await this.client.stop().catch(() => undefined);
-            this.client = null;
+            if (result.recoverable !== true) {
+              this._running = false;
+              await this.client.stop().catch(() => undefined);
+              this.client = null;
+            }
             throw new Error(result.error);
           }
           if (result?.position === 'front' || result?.position === 'rear') next = result.position;

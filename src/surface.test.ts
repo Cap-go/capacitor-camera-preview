@@ -248,6 +248,33 @@ describe('CameraPreviewSurface', () => {
     }
   });
 
+  test('keeps the native preview running when the requested camera is unavailable', async () => {
+    const { Capacitor } = await import('@capacitor/core');
+    const { NativeSurfaceClient } = await import('@capgo/capacitor-native-surface');
+    const native = spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    const start = spyOn(NativeSurfaceClient.prototype, 'start').mockResolvedValue(undefined);
+    const stop = spyOn(NativeSurfaceClient.prototype, 'stop').mockResolvedValue(undefined);
+    const command = spyOn(NativeSurfaceClient.prototype, 'sendCommand')
+      .mockResolvedValueOnce({ result: { error: 'Requested camera is unavailable', recoverable: true } })
+      .mockResolvedValueOnce({ result: { position: 'front' } });
+    try {
+      const surface = new CameraPreviewSurface(document.createElement('canvas'), { position: 'rear' });
+      await surface.start();
+      await expect(surface.flip()).rejects.toThrow('Requested camera is unavailable');
+      expect(surface.isRunning).toBe(true);
+      expect(surface.position).toBe('rear');
+      expect(stop).not.toHaveBeenCalled();
+      expect(await surface.flip()).toBe('front');
+      expect(command).toHaveBeenCalledTimes(2);
+      await surface.stop();
+    } finally {
+      native.mockRestore();
+      start.mockRestore();
+      stop.mockRestore();
+      command.mockRestore();
+    }
+  });
+
   test('rejects camera input failures on startup and flip and permits immediate retry', async () => {
     const { Capacitor } = await import('@capacitor/core');
     const { NativeSurfaceClient } = await import('@capgo/capacitor-native-surface');
@@ -257,14 +284,14 @@ describe('CameraPreviewSurface', () => {
       .mockResolvedValue(undefined);
     const stop = spyOn(NativeSurfaceClient.prototype, 'stop').mockResolvedValue(undefined);
     const command = spyOn(NativeSurfaceClient.prototype, 'sendCommand').mockResolvedValue({
-      result: { error: 'Front camera unavailable' },
+      result: { error: 'Camera input configuration failed' },
     });
     try {
       const surface = new CameraPreviewSurface(document.createElement('canvas'), { position: 'rear' });
       await expect(surface.start()).rejects.toThrow('Camera input unavailable');
       expect(surface.isRunning).toBe(false);
       await surface.start();
-      await expect(surface.flip()).rejects.toThrow('Front camera unavailable');
+      await expect(surface.flip()).rejects.toThrow('Camera input configuration failed');
       expect(surface.position).toBe('rear');
       expect(surface.isRunning).toBe(false);
       expect(stop).toHaveBeenCalledTimes(2);
