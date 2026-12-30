@@ -11,7 +11,7 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/ionic-team/capacitor.git", from: "9.0.0"),
-        .package(path: "../capacitor-native-surface")
+        .package(url: "https://github.com/Cap-go/capacitor-native-surface.git", from: "9.0.0")
     ],
     targets: [
         .target(

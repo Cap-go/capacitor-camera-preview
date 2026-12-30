@@ -472,6 +472,21 @@ If you only need one isolated capability from this plugin without the full featu
 - [`@capgo/capacitor-zebra-datawedge`](https://github.com/Cap-go/capacitor-zebra-datawedge) ([docs](https://capgo.app/docs/plugins/zebra-datawedge/)) — Hardware laser/imager barcode & RFID scanning via Zebra DataWedge on Zebra Android devices. Use instead of camera-based `capacitor-barcode-scanner` on rugged Zebra enterprise handhelds.
 <!-- capgo-related-plugins:end -->
 
+
+## GPU-to-Canvas Camera Mode (NativeSurface Mode A)
+
+Render the live native camera directly inside a DOM `<canvas>` using `@capgo/capacitor-native-surface` with zero transparent-WebView hacks, full CSS `border-radius`, scrolling, and HTML modals on top:
+
+```ts
+import { CameraPreviewSurface } from '@capgo/camera-preview';
+
+const surface = new CameraPreviewSurface(canvasEl, { position: 'rear', fps: 60 });
+await surface.start();
+await surface.flip();
+await surface.setZoom(2.0);
+await surface.stop();
+```
+
 ## API
 
 <docgen-index>
