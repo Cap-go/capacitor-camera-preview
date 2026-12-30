@@ -11,6 +11,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import android.util.Range;
 import android.util.Size;
 import android.view.Display;
 import android.view.Surface;
@@ -40,6 +41,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -355,7 +357,12 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
             )
             .build();
 
-        Preview preview = new Preview.Builder().setResolutionSelector(resolutionSelector).build();
+        Preview.Builder previewBuilder = new Preview.Builder().setResolutionSelector(resolutionSelector);
+        Range<Integer> targetFpsRange = selectTargetFrameRateRange(provider, selector, activeConfig.getFps());
+        if (targetFpsRange != null) {
+            previewBuilder.setTargetFrameRate(targetFpsRange);
+        }
+        Preview preview = previewBuilder.build();
         final boolean front = lensFacing == CameraSelector.LENS_FACING_FRONT;
         preview.setSurfaceProvider(mainHandler::post, (request) -> {
             Surface target = inputSurface;
@@ -581,6 +588,39 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
             return initialContext;
         }
         return NativeSurfaceManager.getApplicationContext();
+    }
+
+    @Nullable
+    private static Range<Integer> selectTargetFrameRateRange(ProcessCameraProvider provider, CameraSelector selector, int requestedFps) {
+        if (requestedFps <= 0) {
+            return null;
+        }
+        try {
+            Set<Range<Integer>> supported = provider.getCameraInfo(selector).getSupportedFrameRateRanges();
+            if (supported == null || supported.isEmpty()) {
+                return null;
+            }
+            Range<Integer> best = null;
+            int bestUpperDiff = Integer.MAX_VALUE;
+            int bestLower = -1;
+            for (Range<Integer> range : supported) {
+                int upper = range.getUpper();
+                int lower = range.getLower();
+                int upperDiff = Math.abs(upper - requestedFps);
+                boolean closer = upperDiff < bestUpperDiff;
+                boolean tiePreferHigherCap = upperDiff == bestUpperDiff && best != null && upper > best.getUpper();
+                boolean tiePreferHigherFloor = upperDiff == bestUpperDiff && best != null && upper == best.getUpper() && lower > bestLower;
+                if (best == null || closer || tiePreferHigherCap || tiePreferHigherFloor) {
+                    best = range;
+                    bestUpperDiff = upperDiff;
+                    bestLower = lower;
+                }
+            }
+            return best;
+        } catch (Exception e) {
+            Log.w(TAG, "Unable to query supported FPS ranges", e);
+            return null;
+        }
     }
 
     private static int parseLensFacing(@Nullable String position) {
