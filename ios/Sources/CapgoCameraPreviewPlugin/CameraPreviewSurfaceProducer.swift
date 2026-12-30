@@ -72,8 +72,7 @@ public final class CameraPreviewSurfaceProducer:
         isStopped = true
         stateLock.unlock()
 
-        sessionQueue.async { [weak self] in
-            guard let self = self else { return }
+        sessionQueue.async {
             self.fallback.stop()
             self.disableTorchIfNeeded()
             self.captureSession?.stopRunning()
@@ -183,7 +182,7 @@ public final class CameraPreviewSurfaceProducer:
             applyZoomFactor(CGFloat(safeZoom))
             stateLock.lock()
             defer { stateLock.unlock() }
-            return ["zoom": Double(currentDevice?.videoZoomFactor ?? currentZoomFactor)]
+            return ["zoom": Double(currentZoomFactor)]
         }
     }
 

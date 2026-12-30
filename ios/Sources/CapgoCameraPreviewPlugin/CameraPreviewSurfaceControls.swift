@@ -73,13 +73,13 @@ extension CameraPreviewSurfaceProducer {
         let position = currentPosition
         stateLock.unlock()
 
+        // Before iOS 18 there is no display multiplier. Prefer a lens whose native 1x is wide.
+        var types: [AVCaptureDevice.DeviceType] = [.builtInDualCamera, .builtInWideAngleCamera]
+        if #available(iOS 18.0, *) {
+            types.insert(contentsOf: [.builtInTripleCamera, .builtInDualWideCamera], at: 0)
+        }
         let discovery = AVCaptureDevice.DiscoverySession(
-            deviceTypes: [
-                .builtInTripleCamera,
-                .builtInDualWideCamera,
-                .builtInDualCamera,
-                .builtInWideAngleCamera
-            ],
+            deviceTypes: types,
             mediaType: .video,
             position: position
         )
@@ -144,37 +144,6 @@ extension CameraPreviewSurfaceProducer {
         captureSession = session
         session.startRunning()
         applyInitialDeviceSettings()
-    }
-
-    func handlePinchZoom(scale: CGFloat) {
-        if !isPinching {
-            stateLock.lock()
-            pinchBaseZoomFactor = currentZoomFactor
-            stateLock.unlock()
-            isPinching = true
-        }
-        applyZoomFactor(pinchBaseZoomFactor * scale)
-    }
-
-    func applyZoomFactor(_ zoomFactor: CGFloat) {
-        guard let device = currentDevice else {
-            stateLock.lock()
-            currentZoomFactor = max(1.0, min(zoomFactor, 10.0))
-            stateLock.unlock()
-            return
-        }
-        let maxZoom = min(device.maxAvailableVideoZoomFactor, 10.0)
-        let clamped = max(device.minAvailableVideoZoomFactor, max(1, min(zoomFactor, maxZoom)))
-        do {
-            try device.lockForConfiguration()
-            device.videoZoomFactor = clamped
-            device.unlockForConfiguration()
-            stateLock.lock()
-            currentZoomFactor = device.videoZoomFactor
-            stateLock.unlock()
-        } catch {
-            return
-        }
     }
 
     func applyFlashMode(_ mode: String) {

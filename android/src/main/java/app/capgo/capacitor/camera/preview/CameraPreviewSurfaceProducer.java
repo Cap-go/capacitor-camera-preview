@@ -29,6 +29,7 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy;
 import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.core.content.ContextCompat;
 import androidx.lifecycle.Lifecycle;
+import androidx.lifecycle.LifecycleEventObserver;
 import androidx.lifecycle.LifecycleOwner;
 import androidx.lifecycle.LifecycleRegistry;
 import app.capgo.nativesurface.core.NativeSurfaceConfig;
@@ -37,6 +38,7 @@ import app.capgo.nativesurface.core.NativeSurfaceProducer;
 import app.capgo.nativesurface.core.SurfaceInputEvent;
 import app.capgo.nativesurface.core.SurfaceWire;
 import com.google.common.util.concurrent.ListenableFuture;
+import java.lang.ref.WeakReference;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Locale;
@@ -92,7 +94,14 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
         Color.rgb(16, 16, 235)
     };
 
-    private static final class SurfaceLifecycleOwner implements LifecycleOwner {
+    static final class SurfaceLifecycleOwner implements LifecycleOwner, LifecycleEventObserver {
+
+        @Override
+        public void onStateChanged(@NonNull LifecycleOwner source, @NonNull Lifecycle.Event event) {
+            if (event == Lifecycle.Event.ON_RESUME) moveToState(Lifecycle.State.RESUMED);
+            if (event == Lifecycle.Event.ON_PAUSE) moveToState(Lifecycle.State.CREATED);
+            if (event == Lifecycle.Event.ON_DESTROY) moveToState(Lifecycle.State.DESTROYED);
+        }
 
         private final LifecycleRegistry registry = new LifecycleRegistry(this);
 
@@ -150,7 +159,14 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
     @NonNull
     private volatile String currentFlashMode = "off";
 
+    private final WeakReference<LifecycleOwner> host;
+
     public CameraPreviewSurfaceProducer(@Nullable Context context) {
+        this(context, new WeakReference<>(context instanceof LifecycleOwner ? (LifecycleOwner) context : null));
+    }
+
+    CameraPreviewSurfaceProducer(@Nullable Context context, WeakReference<LifecycleOwner> host) {
+        this.host = host;
         this.initialContext = context != null ? context.getApplicationContext() : null;
     }
 
@@ -185,6 +201,8 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
             unbindPreview();
             cameraProvider = null;
             if (lifecycleOwner != null) {
+                LifecycleOwner activity = host.get();
+                if (activity != null) activity.getLifecycle().removeObserver(lifecycleOwner);
                 try {
                     lifecycleOwner.moveToState(Lifecycle.State.DESTROYED);
                 } catch (Throwable ignored) {}
@@ -321,7 +339,22 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
         }
     }
 
+    static Size sensorBound(int width, int height) {
+        int longer = Math.max(width, height);
+        int shorter = Math.min(width, height);
+        double scale = Math.min(1.0, Math.min(1920.0 / longer, 1080.0 / shorter));
+        return new Size(Math.max(1, (int) Math.round(longer * scale)), Math.max(1, (int) Math.round(shorter * scale)));
+    }
+
     private void bindCameraUseCase() {
+        try {
+            rebindPreview();
+        } catch (IllegalStateException error) {
+            Log.w(TAG, "Cannot switch camera preview safely", error);
+        }
+    }
+
+    private void rebindPreview() {
         if (!running.get()) {
             return;
         }
@@ -341,18 +374,20 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
         }
 
         stopFallbackThread();
+        LifecycleOwner activity = host.get();
+        if (activity == null || activity.getLifecycle().getCurrentState() == Lifecycle.State.DESTROYED) return;
         if (lifecycleOwner == null) {
             lifecycleOwner = new SurfaceLifecycleOwner();
+            lifecycleOwner.moveToState(Lifecycle.State.CREATED);
+            // addObserver replays ON_RESUME only if the host is currently resumed.
+            activity.getLifecycle().addObserver(lifecycleOwner);
         }
-        lifecycleOwner.moveToState(Lifecycle.State.CREATED);
-        lifecycleOwner.moveToState(Lifecycle.State.STARTED);
-        lifecycleOwner.moveToState(Lifecycle.State.RESUMED);
 
         ResolutionSelector resolutionSelector = new ResolutionSelector.Builder()
             .setResolutionStrategy(
                 new ResolutionStrategy(
-                    new Size(activeConfig.getAlignedWidth(), activeConfig.getAlignedHeight()),
-                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                    sensorBound(activeConfig.getAlignedWidth(), activeConfig.getAlignedHeight()),
+                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
                 )
             )
             .build();
@@ -371,7 +406,13 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
                 request.willNotProvideSurface();
                 return;
             }
-            if (renderer != null) renderer.close();
+            try {
+                if (renderer != null) renderer.close();
+            } catch (IllegalStateException error) {
+                Log.w(TAG, "Previous renderer did not stop", error);
+                request.willNotProvideSurface();
+                return;
+            }
             renderer = new CameraSurfaceRenderer(
                 request,
                 target,

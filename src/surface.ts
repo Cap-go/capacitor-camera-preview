@@ -1,6 +1,5 @@
 import { Capacitor } from '@capacitor/core';
-import { NativeSurfaceClient } from '@capgo/capacitor-native-surface';
-import type { SurfaceTelemetry } from '@capgo/capacitor-native-surface';
+import type { NativeSurfaceClient, SurfaceTelemetry } from '@capgo/capacitor-native-surface';
 
 import { CameraPreview } from './plugin';
 
@@ -169,6 +168,7 @@ export class CameraPreviewSurface {
         if (CameraPreviewSurface.workerCanvases.has(this.canvas)) {
           throw new Error('Worker rendering requires a fresh canvas');
         }
+        const { NativeSurfaceClient } = await import('@capgo/capacitor-native-surface');
         const client = new NativeSurfaceClient(this.canvas, {
           surfaceId: this.surfaceId,
           producer: 'camera-preview',

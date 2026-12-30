@@ -194,8 +194,15 @@ describe('CameraPreviewSurface', () => {
     const pending = new Promise<void>((resolve) => {
       finish = resolve;
     });
+    let signalStart!: () => void;
+    const started = new Promise<void>((resolve) => {
+      signalStart = resolve;
+    });
     const start = spyOn(NativeSurfaceClient.prototype, 'start')
-      .mockReturnValueOnce(pending)
+      .mockImplementationOnce(() => {
+        signalStart();
+        return pending;
+      })
       .mockRejectedValueOnce(new Error('renderer failed'))
       .mockResolvedValue(undefined);
     const stop = spyOn(NativeSurfaceClient.prototype, 'stop').mockResolvedValue(undefined);
@@ -203,7 +210,7 @@ describe('CameraPreviewSurface', () => {
       const surface = new CameraPreviewSurface(document.createElement('canvas'));
       const starting = surface.start();
       const stopping = surface.stop();
-      await Promise.resolve();
+      await started;
       expect(start).toHaveBeenCalledTimes(1);
       expect(stop).toHaveBeenCalledTimes(0);
       finish();
@@ -240,4 +247,17 @@ describe('CameraPreviewSurface', () => {
     expect(errors.length).toBe(1);
     expect(surface.isRunning).toBe(false);
   });
+});
+
+test('imports the public entry point without DOM globals', () => {
+  // Isolate from happy-dom globals and modules cached by the web tests.
+  const result = Bun.spawnSync([
+    process.execPath,
+    '-e',
+    `if (typeof HTMLElement !== 'undefined') throw new Error('Expected no DOM');
+     const { CameraPreview, CameraPreviewSurface } = await import('./src/index.ts');
+     if (!CameraPreview || !CameraPreviewSurface) throw new Error('Missing exports');`,
+  ]);
+  expect(result.stderr.toString()).toBe('');
+  expect(result.exitCode).toBe(0);
 });
