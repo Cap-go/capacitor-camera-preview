@@ -8,6 +8,12 @@ const CameraPreview = registerPlugin<CameraPreviewPlugin>('CameraPreview', {
 
 export * from './definitions';
 export { CameraPreview };
+export {
+  CameraPreviewSurface,
+  type CameraPreviewSurfaceFlashMode,
+  type CameraPreviewSurfaceOptions,
+  type CameraPreviewSurfacePosition,
+} from './surface';
 
 export async function getBase64FromFilePath(filePath: string): Promise<string> {
   const url = Capacitor.convertFileSrc(filePath);

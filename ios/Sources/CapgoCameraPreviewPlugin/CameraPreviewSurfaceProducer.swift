@@ -1,0 +1,222 @@
+import AVFoundation
+import CoreVideo
+import Foundation
+import QuartzCore
+import UIKit
+#if canImport(CapgoNativeSurfaceCore)
+import CapgoNativeSurfaceCore
+#elseif canImport(CapgoCapacitorNativeSurface)
+import CapgoCapacitorNativeSurface
+#endif
+
+#if canImport(CapgoNativeSurfaceCore) || canImport(CapgoCapacitorNativeSurface)
+
+/// Zero-copy `AVCaptureSession` producer (`camera-preview`) for `@capgo/capacitor-native-surface`.
+/// Streams NV12 `CVPixelBuffer` frames straight into VideoToolbox H.264 -> WebCodecs `<canvas>`.
+/// Falls back cleanly to a live synthetic color-bar stream on Simulators without cameras.
+public final class CameraPreviewSurfaceProducer:
+    NSObject,
+    NativeSurfaceProducer,
+    AVCaptureVideoDataOutputSampleBufferDelegate {
+    public let producerType = "camera-preview"
+    public var allowsDynamicBufferSize: Bool { true }
+
+    let sessionQueue = DispatchQueue(
+        label: "app.capgo.camerapreview.nativesurface",
+        qos: .userInteractive
+    )
+    let stateLock = NSLock()
+    let fallback = CameraPreviewSurfaceFallback()
+
+    weak var sink: NativeSurfaceSink?
+    weak var videoConnection: AVCaptureConnection?
+    var captureSession: AVCaptureSession?
+    var currentDevice: AVCaptureDevice?
+    var config: NativeSurfaceConfig?
+    var orientationObserver: NSObjectProtocol?
+
+    var currentPosition: AVCaptureDevice.Position = .back
+    var currentFlashMode: String = "off"
+    var currentZoomFactor: CGFloat = 1.0
+    var pinchBaseZoomFactor: CGFloat = 1.0
+    var isPinching: Bool = false
+    var isStopped: Bool = false
+
+    deinit {
+        if let observer = orientationObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    public func start(config: NativeSurfaceConfig, sink: NativeSurfaceSink) throws {
+        stateLock.lock()
+        self.config = config
+        self.sink = sink
+        self.isStopped = false
+        self.isPinching = false
+        self.currentPosition = parsePosition(config.options["position"])
+        self.currentFlashMode = (config.options["flashMode"] ?? "off").lowercased()
+        self.currentZoomFactor = parseInitialZoom(config.options["zoom"])
+        stateLock.unlock()
+
+        observeOrientationChanges()
+
+        sessionQueue.async { [weak self] in
+            self?.configureAndStartCamera(config: config)
+        }
+    }
+
+    public func stop() {
+        removeOrientationObserver()
+        stateLock.lock()
+        isStopped = true
+        stateLock.unlock()
+
+        sessionQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.fallback.stop()
+            self.disableTorchIfNeeded()
+            self.captureSession?.stopRunning()
+            self.captureSession = nil
+            self.currentDevice = nil
+            self.videoConnection = nil
+            self.sink = nil
+        }
+    }
+
+    public func resize(width: Int, height: Int) {
+        refreshOrientation()
+    }
+
+    public func handleInput(_ event: SurfaceInputEvent) {
+        switch event.type {
+        case .pointerUp:
+            let pointX = CGFloat(min(max(event.x, 0), 1))
+            let pointY = CGFloat(min(max(event.y, 0), 1))
+            sessionQueue.async { [weak self] in
+                guard let self = self else { return }
+                if self.isPinching {
+                    self.isPinching = false
+                    return
+                }
+                self.focusAt(pointX: pointX, pointY: pointY)
+            }
+        case .pointerCancel:
+            sessionQueue.async { [weak self] in
+                self?.isPinching = false
+            }
+        case .pinch:
+            let scale = CGFloat(event.param1)
+            guard scale.isFinite, scale > 0 else { return }
+            sessionQueue.async { [weak self] in
+                self?.handlePinchZoom(scale: scale)
+            }
+        default:
+            break
+        }
+    }
+
+    public func handleCommand(_ command: String, payload: [String: String]) -> [String: Any]? {
+        switch command {
+        case "flip", "switchCamera":
+            return handleFlipCommand(payload: payload)
+        case "setFlash", "setFlashMode":
+            return handleFlashCommand(payload: payload)
+        case "setZoom":
+            return handleZoomCommand(payload: payload)
+        case "focus", "setFocus":
+            return handleFocusCommand(payload: payload)
+        default:
+            return nil
+        }
+    }
+
+    public func captureOutput(
+        _ output: AVCaptureOutput,
+        didOutput sampleBuffer: CMSampleBuffer,
+        from connection: AVCaptureConnection
+    ) {
+        guard !isSessionStopped(),
+              let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer),
+              let activeSink = sink else {
+            return
+        }
+        activeSink.pushPixelBuffer(pixelBuffer, presentationTimeMs: CACurrentMediaTime() * 1000.0)
+    }
+
+    func handleFlipCommand(payload: [String: String]) -> [String: Any] {
+        stateLock.lock()
+        let nextPosition: AVCaptureDevice.Position
+        if let requested = payload["position"], !requested.isEmpty {
+            nextPosition = parsePosition(requested)
+        } else {
+            nextPosition = (currentPosition == .front) ? .back : .front
+        }
+        currentPosition = nextPosition
+        currentZoomFactor = 1.0
+        let positionName = (nextPosition == .front) ? "front" : "rear"
+        stateLock.unlock()
+
+        sessionQueue.async { [weak self] in
+            self?.restartForPosition(positionName)
+        }
+        return ["position": positionName]
+    }
+
+    func handleFlashCommand(payload: [String: String]) -> [String: Any] {
+        let mode = (payload["mode"] ?? payload["flashMode"] ?? "off").lowercased()
+        stateLock.lock()
+        currentFlashMode = mode
+        stateLock.unlock()
+
+        sessionQueue.async { [weak self] in
+            self?.applyFlashMode(mode)
+        }
+        return ["flashMode": mode]
+    }
+
+    func handleZoomCommand(payload: [String: String]) -> [String: Any] {
+        let rawValue = payload["level"] ?? payload["zoom"] ?? "1"
+        let requested = Double(rawValue) ?? 1.0
+        let safeZoom = requested.isFinite ? max(1.0, min(requested, 10.0)) : 1.0
+        stateLock.lock()
+        currentZoomFactor = CGFloat(safeZoom)
+        stateLock.unlock()
+
+        sessionQueue.async { [weak self] in
+            self?.applyZoomFactor(CGFloat(safeZoom))
+        }
+        return ["zoom": safeZoom]
+    }
+
+    func handleFocusCommand(payload: [String: String]) -> [String: Any] {
+        let rawX = Double(payload["x"] ?? "0.5") ?? 0.5
+        let rawY = Double(payload["y"] ?? "0.5") ?? 0.5
+        let pointX = CGFloat(min(max(rawX.isFinite ? rawX : 0.5, 0), 1))
+        let pointY = CGFloat(min(max(rawY.isFinite ? rawY : 0.5, 0), 1))
+        sessionQueue.async { [weak self] in
+            self?.focusAt(pointX: pointX, pointY: pointY)
+        }
+        return ["x": Double(pointX), "y": Double(pointY)]
+    }
+
+    func parsePosition(_ raw: String?) -> AVCaptureDevice.Position {
+        guard let value = raw?.lowercased() else { return .back }
+        return value == "front" ? .front : .back
+    }
+
+    func parseInitialZoom(_ raw: String?) -> CGFloat {
+        guard let rawValue = raw, let zoomVal = Double(rawValue), zoomVal.isFinite else {
+            return 1.0
+        }
+        return max(1.0, min(CGFloat(zoomVal), 10.0))
+    }
+
+    func isSessionStopped() -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return isStopped
+    }
+}
+
+#endif

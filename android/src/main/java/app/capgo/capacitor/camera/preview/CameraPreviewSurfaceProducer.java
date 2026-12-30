@@ -1,0 +1,574 @@
+package app.capgo.capacitor.camera.preview;
+
+import android.Manifest;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import android.util.Size;
+import android.view.Surface;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.camera.core.Camera;
+import androidx.camera.core.CameraSelector;
+import androidx.camera.core.FocusMeteringAction;
+import androidx.camera.core.MeteringPoint;
+import androidx.camera.core.Preview;
+import androidx.camera.core.SurfaceOrientedMeteringPointFactory;
+import androidx.camera.core.ZoomState;
+import androidx.camera.core.resolutionselector.ResolutionSelector;
+import androidx.camera.core.resolutionselector.ResolutionStrategy;
+import androidx.camera.lifecycle.ProcessCameraProvider;
+import androidx.core.content.ContextCompat;
+import androidx.lifecycle.Lifecycle;
+import androidx.lifecycle.LifecycleOwner;
+import androidx.lifecycle.LifecycleRegistry;
+import app.capgo.nativesurface.core.NativeSurfaceConfig;
+import app.capgo.nativesurface.core.NativeSurfaceManager;
+import app.capgo.nativesurface.core.NativeSurfaceProducer;
+import app.capgo.nativesurface.core.SurfaceInputEvent;
+import app.capgo.nativesurface.core.SurfaceWire;
+import com.google.common.util.concurrent.ListenableFuture;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import kotlin.Unit;
+import kotlin.jvm.functions.Function0;
+
+/**
+ * Zero-copy CameraX {@link Preview} producer ({@code camera-preview}) for {@code @capgo/capacitor-native-surface}.
+ * Binds CameraX directly to the hardware MediaCodec input {@link Surface}, falling back to a live
+ * SMPTE color-bar stream when running on an emulator or device without camera access.
+ */
+public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
+
+    private static final String TAG = "CameraPreviewSurface";
+    private static final String PRODUCER_TYPE = "camera-preview";
+    private static final int[] COLOR_BARS = {
+        Color.rgb(235, 235, 235),
+        Color.rgb(235, 235, 16),
+        Color.rgb(16, 235, 235),
+        Color.rgb(16, 235, 16),
+        Color.rgb(235, 16, 235),
+        Color.rgb(235, 16, 16),
+        Color.rgb(16, 16, 235)
+    };
+
+    private static final class SurfaceLifecycleOwner implements LifecycleOwner {
+
+        private final LifecycleRegistry registry = new LifecycleRegistry(this);
+
+        @NonNull
+        @Override
+        public Lifecycle getLifecycle() {
+            return registry;
+        }
+
+        void moveToState(@NonNull Lifecycle.State state) {
+            if (registry.getCurrentState() != state) {
+                registry.setCurrentState(state);
+            }
+        }
+    }
+
+    @Nullable
+    private final Context initialContext;
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final AtomicBoolean running = new AtomicBoolean(false);
+
+    @Nullable
+    private volatile NativeSurfaceConfig config;
+
+    @Nullable
+    private volatile Surface inputSurface;
+
+    @Nullable
+    private volatile Function0<Unit> onFrameSubmitted;
+
+    @Nullable
+    private ExecutorService cameraExecutor;
+
+    @Nullable
+    private SurfaceLifecycleOwner lifecycleOwner;
+
+    @Nullable
+    private ProcessCameraProvider cameraProvider;
+
+    @Nullable
+    private volatile Camera camera;
+
+    @Nullable
+    private Thread fallbackThread;
+
+    private volatile int lensFacing = CameraSelector.LENS_FACING_BACK;
+    private volatile float currentZoomRatio = 1.0f;
+    private volatile float pinchBaseZoomRatio = 1.0f;
+    private volatile boolean isPinching = false;
+
+    @NonNull
+    private volatile String currentFlashMode = "off";
+
+    public CameraPreviewSurfaceProducer(@Nullable Context context) {
+        this.initialContext = context != null ? context.getApplicationContext() : null;
+    }
+
+    @NonNull
+    @Override
+    public String getProducerType() {
+        return PRODUCER_TYPE;
+    }
+
+    @Override
+    public void start(@NonNull NativeSurfaceConfig config, @NonNull Surface inputSurface, @NonNull Function0<Unit> onFrameSubmitted) {
+        stop();
+        this.config = config;
+        this.inputSurface = inputSurface;
+        this.onFrameSubmitted = onFrameSubmitted;
+        this.running.set(true);
+        this.isPinching = false;
+
+        Map<String, String> options = config.getOptions();
+        this.lensFacing = parseLensFacing(options.get("position"));
+        String flashOpt = options.get("flashMode");
+        this.currentFlashMode = flashOpt != null ? flashOpt.toLowerCase(Locale.ROOT) : "off";
+        this.currentZoomRatio = parseZoom(options.get("zoom"), 1.0f);
+
+        this.cameraExecutor = Executors.newSingleThreadExecutor();
+        startCameraOrFallback();
+    }
+
+    @Override
+    public void stop() {
+        running.set(false);
+        stopFallbackThread();
+
+        Runnable tearDown = () -> {
+            if (camera != null) {
+                try {
+                    camera.getCameraControl().enableTorch(false);
+                } catch (Throwable ignored) {}
+                camera = null;
+            }
+            if (cameraProvider != null) {
+                try {
+                    cameraProvider.unbindAll();
+                } catch (Throwable ignored) {}
+                cameraProvider = null;
+            }
+            if (lifecycleOwner != null) {
+                try {
+                    lifecycleOwner.moveToState(Lifecycle.State.DESTROYED);
+                } catch (Throwable ignored) {}
+                lifecycleOwner = null;
+            }
+        };
+
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            tearDown.run();
+        } else {
+            CountDownLatch latch = new CountDownLatch(1);
+            mainHandler.post(() -> {
+                try {
+                    tearDown.run();
+                } finally {
+                    latch.countDown();
+                }
+            });
+            try {
+                latch.await(300, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
+        if (cameraExecutor != null) {
+            cameraExecutor.shutdownNow();
+            cameraExecutor = null;
+        }
+        inputSurface = null;
+        onFrameSubmitted = null;
+    }
+
+    @Override
+    public void handleInput(@NonNull SurfaceInputEvent event) {
+        if (!running.get()) {
+            return;
+        }
+        int type = event.getType();
+        if (type == SurfaceWire.INPUT_PINCH) {
+            float scale = event.getParam1();
+            if (!Float.isFinite(scale) || scale <= 0f) {
+                return;
+            }
+            if (!isPinching) {
+                pinchBaseZoomRatio = currentZoomRatio;
+                isPinching = true;
+            }
+            applyZoom(pinchBaseZoomRatio * scale);
+        } else if (type == SurfaceWire.INPUT_POINTER_UP) {
+            if (isPinching) {
+                isPinching = false;
+                return;
+            }
+            focusAt(clamp01(event.getX()), clamp01(event.getY()));
+        } else if (type == SurfaceWire.INPUT_POINTER_CANCEL) {
+            isPinching = false;
+        }
+    }
+
+    @Nullable
+    @Override
+    public Map<String, Object> handleCommand(@NonNull String command, @NonNull Map<String, String> payload) {
+        switch (command) {
+            case "flip":
+            case "switchCamera": {
+                String requested = payload.get("position");
+                if (requested != null && !requested.isEmpty()) {
+                    lensFacing = parseLensFacing(requested);
+                } else {
+                    lensFacing =
+                        lensFacing == CameraSelector.LENS_FACING_FRONT ? CameraSelector.LENS_FACING_BACK : CameraSelector.LENS_FACING_FRONT;
+                }
+                currentZoomRatio = 1.0f;
+                if (running.get()) {
+                    if (cameraProvider != null) {
+                        mainHandler.post(this::bindCameraUseCase);
+                    }
+                }
+                String positionName = lensFacing == CameraSelector.LENS_FACING_FRONT ? "front" : "rear";
+                return Collections.singletonMap("position", positionName);
+            }
+            case "setZoom": {
+                String raw = payload.containsKey("level") ? payload.get("level") : payload.get("zoom");
+                float target = parseZoom(raw, 1.0f);
+                float applied = applyZoom(target);
+                return Collections.singletonMap("zoom", applied);
+            }
+            case "setFlash":
+            case "setFlashMode": {
+                String raw = payload.containsKey("mode") ? payload.get("mode") : payload.get("flashMode");
+                String mode = raw != null ? raw.toLowerCase(Locale.ROOT) : "off";
+                currentFlashMode = mode;
+                applyFlash(mode);
+                return Collections.singletonMap("flashMode", mode);
+            }
+            case "focus":
+            case "setFocus": {
+                float pointX = clamp01(parseFloat(payload.get("x"), 0.5f));
+                float pointY = clamp01(parseFloat(payload.get("y"), 0.5f));
+                focusAt(pointX, pointY);
+                Map<String, Object> result = new HashMap<>();
+                result.put("x", pointX);
+                result.put("y", pointY);
+                return result;
+            }
+            default:
+                return null;
+        }
+    }
+
+    private void startCameraOrFallback() {
+        Context context = resolveContext();
+        if (context == null) {
+            startFallbackRenderer();
+            return;
+        }
+        boolean hasPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+        if (!hasPermission) {
+            Log.w(TAG, "Camera permission not granted; falling back to synthetic test stream");
+            startFallbackRenderer();
+            return;
+        }
+
+        try {
+            ListenableFuture<ProcessCameraProvider> future = ProcessCameraProvider.getInstance(context);
+            future.addListener(() -> {
+                if (!running.get()) {
+                    return;
+                }
+                try {
+                    cameraProvider = future.get();
+                    bindCameraUseCase();
+                } catch (Throwable t) {
+                    Log.w(TAG, "CameraX unavailable; falling back to synthetic test stream", t);
+                    startFallbackRenderer();
+                }
+            }, ContextCompat.getMainExecutor(context));
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to initialize CameraX; falling back to synthetic test stream", t);
+            startFallbackRenderer();
+        }
+    }
+
+    private void bindCameraUseCase() {
+        if (!running.get()) {
+            return;
+        }
+        ProcessCameraProvider provider = cameraProvider;
+        NativeSurfaceConfig activeConfig = config;
+        ExecutorService executor = cameraExecutor;
+        if (provider == null || activeConfig == null || executor == null) {
+            startFallbackRenderer();
+            return;
+        }
+
+        CameraSelector selector = selectAvailableCamera(provider);
+        if (selector == null) {
+            Log.w(TAG, "No camera found on device; falling back to synthetic test stream");
+            startFallbackRenderer();
+            return;
+        }
+
+        stopFallbackThread();
+        if (lifecycleOwner == null) {
+            lifecycleOwner = new SurfaceLifecycleOwner();
+        }
+        lifecycleOwner.moveToState(Lifecycle.State.CREATED);
+        lifecycleOwner.moveToState(Lifecycle.State.STARTED);
+        lifecycleOwner.moveToState(Lifecycle.State.RESUMED);
+
+        ResolutionSelector resolutionSelector = new ResolutionSelector.Builder()
+            .setResolutionStrategy(
+                new ResolutionStrategy(
+                    new Size(activeConfig.getAlignedWidth(), activeConfig.getAlignedHeight()),
+                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                )
+            )
+            .build();
+
+        Preview preview = new Preview.Builder().setResolutionSelector(resolutionSelector).build();
+        preview.setSurfaceProvider(executor, (surfaceRequest) -> {
+            Surface target = inputSurface;
+            if (!running.get() || target == null || !target.isValid()) {
+                surfaceRequest.willNotProvideSurface();
+                return;
+            }
+            surfaceRequest.provideSurface(target, executor, (result) -> {
+                // Surface released when stopping or rebinding
+            });
+            Function0<Unit> callback = onFrameSubmitted;
+            if (callback != null) {
+                callback.invoke();
+            }
+        });
+
+        try {
+            provider.unbindAll();
+            camera = provider.bindToLifecycle(lifecycleOwner, selector, preview);
+            applyZoom(currentZoomRatio);
+            applyFlash(currentFlashMode);
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to bind CameraX Preview to inputSurface; using synthetic fallback", t);
+            camera = null;
+            startFallbackRenderer();
+        }
+    }
+
+    @Nullable
+    private CameraSelector selectAvailableCamera(@NonNull ProcessCameraProvider provider) {
+        CameraSelector preferred = new CameraSelector.Builder().requireLensFacing(lensFacing).build();
+        try {
+            if (provider.hasCamera(preferred)) {
+                return preferred;
+            }
+            int alternateFacing =
+                lensFacing == CameraSelector.LENS_FACING_FRONT ? CameraSelector.LENS_FACING_BACK : CameraSelector.LENS_FACING_FRONT;
+            CameraSelector alternate = new CameraSelector.Builder().requireLensFacing(alternateFacing).build();
+            if (provider.hasCamera(alternate)) {
+                lensFacing = alternateFacing;
+                return alternate;
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private float applyZoom(float requested) {
+        float clamped = Math.max(1.0f, Math.min(requested, 10.0f));
+        Camera activeCamera = camera;
+        if (activeCamera != null) {
+            ZoomState zoomState = activeCamera.getCameraInfo().getZoomState().getValue();
+            if (zoomState != null) {
+                clamped = Math.max(zoomState.getMinZoomRatio(), Math.min(requested, zoomState.getMaxZoomRatio()));
+            }
+            try {
+                activeCamera.getCameraControl().setZoomRatio(clamped);
+            } catch (Throwable ignored) {}
+        }
+        currentZoomRatio = clamped;
+        return clamped;
+    }
+
+    private void applyFlash(@NonNull String mode) {
+        Camera activeCamera = camera;
+        if (activeCamera == null) {
+            return;
+        }
+        boolean enableTorch = "on".equals(mode) || "torch".equals(mode);
+        try {
+            if (activeCamera.getCameraInfo().hasFlashUnit()) {
+                activeCamera.getCameraControl().enableTorch(enableTorch);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void focusAt(float pointX, float pointY) {
+        Camera activeCamera = camera;
+        if (activeCamera == null) {
+            return;
+        }
+        try {
+            SurfaceOrientedMeteringPointFactory factory = new SurfaceOrientedMeteringPointFactory(1.0f, 1.0f);
+            MeteringPoint point = factory.createPoint(pointX, pointY);
+            FocusMeteringAction action = new FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF | FocusMeteringAction.FLAG_AE)
+                .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                .build();
+            activeCamera.getCameraControl().startFocusAndMetering(action);
+        } catch (Throwable ignored) {}
+    }
+
+    private void startFallbackRenderer() {
+        if (!running.get() || fallbackThread != null) {
+            return;
+        }
+        NativeSurfaceConfig activeConfig = config;
+        Surface targetSurface = inputSurface;
+        if (activeConfig == null || targetSurface == null) {
+            return;
+        }
+
+        final int width = activeConfig.getAlignedWidth();
+        final int height = activeConfig.getAlignedHeight();
+        final long frameIntervalMs = Math.max(8L, 1000L / Math.max(1, activeConfig.getFps()));
+
+        Thread thread = new Thread(() -> {
+            Paint barPaint = new Paint();
+            Paint scanPaint = new Paint();
+            scanPaint.setColor(Color.WHITE);
+            int frameIndex = 0;
+
+            while (running.get() && targetSurface.isValid()) {
+                long frameStart = System.nanoTime();
+                Canvas canvas = null;
+                try {
+                    canvas =
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                            ? targetSurface.lockHardwareCanvas()
+                            : targetSurface.lockCanvas(null);
+                    if (canvas != null) {
+                        drawFallbackBars(canvas, barPaint, scanPaint, width, height, frameIndex);
+                    }
+                } catch (Throwable ignored) {
+                    break;
+                } finally {
+                    if (canvas != null) {
+                        try {
+                            targetSurface.unlockCanvasAndPost(canvas);
+                            Function0<Unit> callback = onFrameSubmitted;
+                            if (callback != null) {
+                                callback.invoke();
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                }
+
+                frameIndex++;
+                long elapsedMs = (System.nanoTime() - frameStart) / 1_000_000L;
+                long sleepMs = frameIntervalMs - elapsedMs;
+                if (sleepMs > 0) {
+                    try {
+                        Thread.sleep(sleepMs);
+                    } catch (InterruptedException e) {
+                        break;
+                    }
+                }
+            }
+        }, "CameraPreviewSurface-Fallback");
+        thread.setDaemon(true);
+        fallbackThread = thread;
+        thread.start();
+    }
+
+    private void drawFallbackBars(
+        @NonNull Canvas canvas,
+        @NonNull Paint barPaint,
+        @NonNull Paint scanPaint,
+        int width,
+        int height,
+        int frameIndex
+    ) {
+        boolean reversed = lensFacing == CameraSelector.LENS_FACING_FRONT;
+        int count = COLOR_BARS.length;
+        float barWidth = (float) width / count;
+        for (int i = 0; i < count; i++) {
+            int colorIndex = reversed ? count - 1 - i : i;
+            barPaint.setColor(COLOR_BARS[colorIndex]);
+            canvas.drawRect(i * barWidth, 0f, (i + 1) * barWidth, height, barPaint);
+        }
+        int scanY = (frameIndex * 6) % Math.max(1, height);
+        canvas.drawRect(0f, Math.max(0, scanY - 3), width, Math.min(height, scanY + 3), scanPaint);
+    }
+
+    private void stopFallbackThread() {
+        Thread thread = fallbackThread;
+        fallbackThread = null;
+        if (thread != null) {
+            thread.interrupt();
+            try {
+                thread.join(300);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    @Nullable
+    private Context resolveContext() {
+        if (initialContext != null) {
+            return initialContext;
+        }
+        return NativeSurfaceManager.getApplicationContext();
+    }
+
+    private static int parseLensFacing(@Nullable String position) {
+        if (position != null && "front".equalsIgnoreCase(position)) {
+            return CameraSelector.LENS_FACING_FRONT;
+        }
+        return CameraSelector.LENS_FACING_BACK;
+    }
+
+    private static float parseZoom(@Nullable String raw, float fallback) {
+        float parsed = parseFloat(raw, fallback);
+        return Math.max(1.0f, Math.min(parsed, 10.0f));
+    }
+
+    private static float parseFloat(@Nullable String raw, float fallback) {
+        if (raw == null || raw.isEmpty()) {
+            return fallback;
+        }
+        try {
+            float value = Float.parseFloat(raw);
+            return Float.isFinite(value) ? value : fallback;
+        } catch (NumberFormatException ignored) {
+            return fallback;
+        }
+    }
+
+    private static float clamp01(float value) {
+        if (!Float.isFinite(value)) {
+            return 0.5f;
+        }
+        return Math.max(0f, Math.min(1f, value));
+    }
+}
