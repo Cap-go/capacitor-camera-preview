@@ -21,11 +21,10 @@ struct SurfaceZoom {
 
 extension CameraPreviewSurfaceProducer {
     func handlePinchZoom(scale: CGFloat) {
-        if !isPinching {
+        if gesture.beginPinch() {
             stateLock.lock()
             pinchBaseZoomFactor = currentZoomFactor
             stateLock.unlock()
-            isPinching = true
         }
         applyZoomFactor(pinchBaseZoomFactor * scale)
     }

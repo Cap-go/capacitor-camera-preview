@@ -2,6 +2,22 @@ import XCTest
 @testable import CapgoCameraPreview
 
 final class SurfaceZoomTests: XCTestCase {
+    func testPinchReleasesNeverFocusAndNextTapWorks() {
+        var gesture = SurfaceGesture()
+        gesture.down(4)
+        gesture.down(7)
+        XCTAssertTrue(gesture.beginPinch())
+        XCTAssertFalse(gesture.end(4, cancelled: false))
+        XCTAssertFalse(gesture.end(7, cancelled: false))
+        gesture.down(4)
+        XCTAssertTrue(gesture.end(4, cancelled: false))
+        gesture.down(4)
+        gesture.down(7)
+        XCTAssertTrue(gesture.beginPinch())
+        XCTAssertFalse(gesture.end(7, cancelled: true))
+        XCTAssertFalse(gesture.end(4, cancelled: false))
+    }
+
     func testVirtualCameraUsesDisplayZoom() {
         let zoom = SurfaceZoom(multiplier: 0.5)
         XCTAssertEqual(zoom.deviceFactor(for: 1, limits: 1...20), 2)

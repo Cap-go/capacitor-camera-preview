@@ -10,10 +10,19 @@ Pod::Spec.new do |s|
   s.homepage = package['repository']['url']
   s.author = package['author']
   s.source = { :git => package['repository']['url'], :tag => s.version.to_s }
-  s.source_files = 'ios/Sources/**/*.{swift,h,m,c,cc,mm,cpp}'
   s.ios.deployment_target = '16.0'
-  s.dependency 'Capacitor'
-  s.dependency 'CapgoCapacitorNativeSurface'
+  s.default_subspec = 'Core'
+
+  s.subspec 'Core' do |core|
+    core.source_files = 'ios/Sources/**/*.{swift,h,m,c,cc,mm,cpp}'
+    core.dependency 'Capacitor'
+  end
+
+  s.subspec 'NativeSurface' do |surface|
+    surface.dependency 'CapgoCameraPreview/Core'
+    surface.dependency 'CapgoCapacitorNativeSurface'
+  end
+
   s.swift_version = '5.1'
   s.pod_target_xcconfig = { 'SWIFT_ACTIVE_COMPILATION_CONDITIONS' => '$(inherited) CAPGO_CAMERA_PREVIEW_DISABLE_CALLKIT' } # CameraPreview CallKit (configured by sync hook)
 end

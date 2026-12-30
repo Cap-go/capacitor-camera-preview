@@ -41,6 +41,7 @@ import com.google.common.util.concurrent.ListenableFuture;
 import java.lang.ref.WeakReference;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -151,7 +152,35 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
     private volatile int lensFacing = CameraSelector.LENS_FACING_BACK;
     private volatile float currentZoomRatio = 1.0f;
     private volatile float pinchBaseZoomRatio = 1.0f;
-    private volatile boolean isPinching = false;
+    private volatile SurfaceGesture gesture = new SurfaceGesture();
+
+    static final class SurfaceGesture {
+
+        private final Set<Integer> pointers = new HashSet<>();
+        private boolean suppressTap;
+        private boolean pinching;
+
+        void down(int id) {
+            pointers.add(id);
+            if (pointers.size() > 1) suppressTap = true;
+        }
+
+        boolean beginPinch() {
+            suppressTap = true;
+            if (pinching) return false;
+            pinching = true;
+            return true;
+        }
+
+        boolean end(int id, boolean cancelled) {
+            if (!pointers.remove(id)) return false;
+            // Zoom restarts when a finger is replaced, but focus waits for a new gesture.
+            pinching = false;
+            boolean tap = !cancelled && !suppressTap;
+            if (pointers.isEmpty()) suppressTap = false;
+            return tap;
+        }
+    }
 
     @NonNull
     private volatile String currentFlashMode = "off";
@@ -180,7 +209,7 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
         this.inputSurface = inputSurface;
         this.onFrameSubmitted = onFrameSubmitted;
         this.running.set(true);
-        this.isPinching = false;
+        this.gesture = new SurfaceGesture();
 
         Map<String, String> options = config.getOptions();
         this.lensFacing = parseLensFacing(options.get("position"));
@@ -240,24 +269,22 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
             return;
         }
         int type = event.getType();
-        if (type == SurfaceWire.INPUT_PINCH) {
+        SurfaceGesture input = gesture;
+        if (type == SurfaceWire.INPUT_POINTER_DOWN) {
+            input.down(event.getPointerId());
+        } else if (type == SurfaceWire.INPUT_PINCH) {
             float scale = event.getParam1();
             if (!Float.isFinite(scale) || scale <= 0f) {
                 return;
             }
-            if (!isPinching) {
+            if (input.beginPinch()) {
                 pinchBaseZoomRatio = currentZoomRatio;
-                isPinching = true;
             }
             applyZoom(pinchBaseZoomRatio * scale);
-        } else if (type == SurfaceWire.INPUT_POINTER_UP) {
-            if (isPinching) {
-                isPinching = false;
-                return;
+        } else if (type == SurfaceWire.INPUT_POINTER_UP || type == SurfaceWire.INPUT_POINTER_CANCEL) {
+            if (input.end(event.getPointerId(), type == SurfaceWire.INPUT_POINTER_CANCEL)) {
+                focusAt(clamp01(event.getX()), clamp01(event.getY()));
             }
-            focusAt(clamp01(event.getX()), clamp01(event.getY()));
-        } else if (type == SurfaceWire.INPUT_POINTER_CANCEL) {
-            isPinching = false;
         }
     }
 

@@ -190,6 +190,35 @@ describe('CameraPreviewSurface', () => {
     expect(stopped).toEqual([1, 1, 1]);
   });
 
+  test('uses the script-tag native surface client when available', async () => {
+    const { Capacitor } = await import('@capacitor/core');
+    const native = spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'capacitorNativeSurface');
+    const calls: string[] = [];
+    class ScriptClient {
+      async start() {
+        calls.push('start');
+      }
+      async stop() {
+        calls.push('stop');
+      }
+    }
+    Object.defineProperty(globalThis, 'capacitorNativeSurface', {
+      configurable: true,
+      value: { NativeSurfaceClient: ScriptClient },
+    });
+    try {
+      const surface = new CameraPreviewSurface(document.createElement('canvas'));
+      await surface.start();
+      await surface.stop();
+      expect(calls).toEqual(['start', 'stop']);
+    } finally {
+      native.mockRestore();
+      if (previous) Object.defineProperty(globalThis, 'capacitorNativeSurface', previous);
+      else Reflect.deleteProperty(globalThis, 'capacitorNativeSurface');
+    }
+  });
+
   test('rejects iOS camera denial before starting a native stream and allows retry', async () => {
     const { Capacitor } = await import('@capacitor/core');
     const { NativeSurfaceClient } = await import('@capgo/capacitor-native-surface');

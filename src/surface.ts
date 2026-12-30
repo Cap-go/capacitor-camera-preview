@@ -163,8 +163,13 @@ export class CameraPreviewSurface {
         if (CameraPreviewSurface.workerCanvases.has(this.canvas)) {
           throw new Error('Worker rendering requires a fresh canvas');
         }
-        const { NativeSurfaceClient } = await import('@capgo/capacitor-native-surface');
-        const client = new NativeSurfaceClient(this.canvas, {
+        const { capacitorNativeSurface } = globalThis as typeof globalThis & {
+          capacitorNativeSurface?: { NativeSurfaceClient: typeof NativeSurfaceClient };
+        };
+        const Client =
+          capacitorNativeSurface?.NativeSurfaceClient ??
+          (await import('@capgo/capacitor-native-surface')).NativeSurfaceClient;
+        const client = new Client(this.canvas, {
           surfaceId: this.surfaceId,
           producer: 'camera-preview',
           width: this.options.width,

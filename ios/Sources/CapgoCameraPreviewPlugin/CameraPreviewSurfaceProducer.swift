@@ -39,7 +39,7 @@ public final class CameraPreviewSurfaceProducer:
     var currentFlashMode: String = "off"
     var currentZoomFactor: CGFloat = 1.0
     var pinchBaseZoomFactor: CGFloat = 1.0
-    var isPinching: Bool = false
+    var gesture = SurfaceGesture()
     var isStopped: Bool = false
 
     deinit {
@@ -66,7 +66,6 @@ public final class CameraPreviewSurfaceProducer:
         self.config = config
         self.sink = sink
         self.isStopped = false
-        self.isPinching = false
         self.currentPosition = parsePosition(config.options["position"])
         self.currentFlashMode = (config.options["flashMode"] ?? "off").lowercased()
         self.currentZoomFactor = parseInitialZoom(config.options["zoom"])
@@ -75,6 +74,7 @@ public final class CameraPreviewSurfaceProducer:
         observeOrientationChanges()
 
         sessionQueue.async { [weak self] in
+            self?.gesture = SurfaceGesture()
             self?.configureAndStartCamera(config: config)
         }
     }
@@ -101,21 +101,19 @@ public final class CameraPreviewSurfaceProducer:
     }
 
     public func handleInput(_ event: SurfaceInputEvent) {
+        let pointerId = event.pointerId
         switch event.type {
-        case .pointerUp:
+        case .pointerDown:
+            sessionQueue.async { [weak self] in
+                self?.gesture.down(pointerId)
+            }
+        case .pointerUp, .pointerCancel:
+            let cancelled = event.type == .pointerCancel
             let pointX = CGFloat(min(max(event.x, 0), 1))
             let pointY = CGFloat(min(max(event.y, 0), 1))
             sessionQueue.async { [weak self] in
-                guard let self = self else { return }
-                if self.isPinching {
-                    self.isPinching = false
-                    return
-                }
+                guard let self = self, self.gesture.end(pointerId, cancelled: cancelled) else { return }
                 self.focusAt(pointX: pointX, pointY: pointY)
-            }
-        case .pointerCancel:
-            sessionQueue.async { [weak self] in
-                self?.isPinching = false
             }
         case .pinch:
             let scale = CGFloat(event.param1)

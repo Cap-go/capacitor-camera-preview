@@ -29,6 +29,23 @@ public class CameraPreviewSurfaceProducerTest implements LifecycleOwner {
     }
 
     @Test
+    public void pinchReleasesNeverFocusAndNextTapWorks() {
+        CameraPreviewSurfaceProducer.SurfaceGesture gesture = new CameraPreviewSurfaceProducer.SurfaceGesture();
+        gesture.down(4);
+        gesture.down(7);
+        assertEquals(true, gesture.beginPinch());
+        assertEquals(false, gesture.end(4, false));
+        assertEquals(false, gesture.end(7, false));
+        gesture.down(4);
+        assertEquals(true, gesture.end(4, false));
+        gesture.down(4);
+        gesture.down(7);
+        gesture.beginPinch();
+        assertEquals(false, gesture.end(7, true));
+        assertEquals(false, gesture.end(4, false));
+    }
+
+    @Test
     public void interruptedStopWaitsForMainThreadAndRestoresInterrupt() throws Exception {
         CameraPreviewSurfaceProducer producer = new CameraPreviewSurfaceProducer(null);
         FutureTask<Boolean> stop = new FutureTask<>(() -> {
