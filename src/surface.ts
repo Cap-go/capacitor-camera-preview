@@ -155,7 +155,8 @@ export class CameraPreviewSurface {
     return this.queueNative(async () => {
       if (this._running) return;
       try {
-        if (Capacitor.getPlatform() === 'android') {
+        const platform = Capacitor.getPlatform();
+        if (platform === 'android' || platform === 'ios') {
           const status = await CameraPreview.requestPermissions({ disableAudio: true });
           if (status.camera !== 'granted') throw new Error('Grant camera permission before starting the preview');
         }

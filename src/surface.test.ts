@@ -190,6 +190,35 @@ describe('CameraPreviewSurface', () => {
     expect(stopped).toEqual([1, 1, 1]);
   });
 
+  test('rejects iOS camera denial before starting a native stream and allows retry', async () => {
+    const { Capacitor } = await import('@capacitor/core');
+    const { NativeSurfaceClient } = await import('@capgo/capacitor-native-surface');
+    const { CameraPreviewWeb } = await import('./web');
+    const native = spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    const platform = spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+    const permissions = spyOn(CameraPreviewWeb.prototype, 'requestPermissions')
+      .mockResolvedValueOnce({ camera: 'denied' })
+      .mockResolvedValueOnce({ camera: 'granted' });
+    const start = spyOn(NativeSurfaceClient.prototype, 'start').mockResolvedValue(undefined);
+    const stop = spyOn(NativeSurfaceClient.prototype, 'stop').mockResolvedValue(undefined);
+    try {
+      const surface = new CameraPreviewSurface(document.createElement('canvas'));
+      await expect(surface.start()).rejects.toThrow('Grant camera permission');
+      expect(permissions).toHaveBeenCalledWith({ disableAudio: true });
+      expect(start).not.toHaveBeenCalled();
+      expect(surface.isRunning).toBe(false);
+      await surface.start();
+      expect(start).toHaveBeenCalledTimes(1);
+      await surface.stop();
+    } finally {
+      native.mockRestore();
+      platform.mockRestore();
+      permissions.mockRestore();
+      start.mockRestore();
+      stop.mockRestore();
+    }
+  });
+
   test('serializes native stop with startup and cleans up rejected starts', async () => {
     const { Capacitor } = await import('@capacitor/core');
     const { NativeSurfaceClient } = await import('@capgo/capacitor-native-surface');

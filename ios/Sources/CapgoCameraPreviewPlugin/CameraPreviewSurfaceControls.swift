@@ -84,27 +84,13 @@ extension CameraPreviewSurfaceProducer {
             position: position
         )
 
-        guard let device = discovery.devices.first ?? AVCaptureDevice.default(for: .video) else {
+        let device = discovery.devices.first ?? AVCaptureDevice.default(for: .video)
+        guard Self.canStartCamera(
+            status: AVCaptureDevice.authorizationStatus(for: .video),
+            hasCamera: device != nil
+        ) else { return }
+        guard let device = device else {
             startFallbackStream(config: config)
-            return
-        }
-
-        let authStatus = AVCaptureDevice.authorizationStatus(for: .video)
-        if authStatus == .denied || authStatus == .restricted {
-            startFallbackStream(config: config)
-            return
-        }
-        if authStatus == .notDetermined {
-            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
-                self?.sessionQueue.async {
-                    guard let self = self, !self.isSessionStopped() else { return }
-                    if granted {
-                        self.startCaptureSession(device: device, config: config)
-                    } else {
-                        self.startFallbackStream(config: config)
-                    }
-                }
-            }
             return
         }
 
@@ -126,7 +112,7 @@ extension CameraPreviewSurfaceProducer {
             }
         } catch {
             session.commitConfiguration()
-            startFallbackStream(config: config)
+            NSLog("CameraPreview: failed to create camera input: %@", error.localizedDescription)
             return
         }
 

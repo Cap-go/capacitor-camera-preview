@@ -48,7 +48,20 @@ public final class CameraPreviewSurfaceProducer:
         }
     }
 
+    static func canStartCamera(status: AVAuthorizationStatus, hasCamera: @autoclosure () -> Bool) -> Bool {
+        status == .authorized || (status == .notDetermined && !hasCamera())
+    }
+
     public func start(config: NativeSurfaceConfig, sink: NativeSurfaceSink) throws {
+        guard Self.canStartCamera(
+            status: AVCaptureDevice.authorizationStatus(for: .video),
+            hasCamera: AVCaptureDevice.default(for: .video) != nil
+        ) else {
+            throw NSError(domain: "CameraPreview", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "Grant camera permission before starting the preview"
+            ])
+        }
+
         stateLock.lock()
         self.config = config
         self.sink = sink
