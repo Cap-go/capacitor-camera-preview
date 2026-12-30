@@ -19,6 +19,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.IntPredicate;
 import kotlin.Unit;
 import org.junit.Test;
@@ -44,6 +45,12 @@ public class CameraPreviewSurfaceProducerTest implements LifecycleOwner {
         class DelayedCamera extends CameraPreviewSurfaceProducer {
 
             CompletableFuture<IntPredicate> pending;
+            boolean failRebind;
+
+            @Override
+            void rebindPreview(boolean switching) {
+                if (failRebind) throw new IllegalStateException("Previous renderer did not stop");
+            }
 
             DelayedCamera() {
                 super(null);
@@ -67,8 +74,19 @@ public class CameraPreviewSurfaceProducerTest implements LifecycleOwner {
             new Thread(flip).start();
             assertThrows(TimeoutException.class, () -> flip.get(100, TimeUnit.MILLISECONDS));
             producer.pending.complete((facing) -> facing == CameraSelector.LENS_FACING_FRONT);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (!flip.isDone() && System.nanoTime() < deadline) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
+                Thread.sleep(1);
+            }
             assertEquals("front", flip.get(5, TimeUnit.SECONDS));
             assertThrows(IllegalStateException.class, () -> producer.handleCommand("flip", Collections.emptyMap()));
+            producer.failRebind = true;
+            assertEquals(
+                "Camera preview rebind failed",
+                producer.handleCommand("flip", Collections.singletonMap("position", "front")).get("error")
+            );
+            assertThrows(IllegalStateException.class, () -> producer.handleCommand("flip", Collections.singletonMap("position", "front")));
         } finally {
             producer.stop();
             surface.release();
@@ -109,6 +127,7 @@ public class CameraPreviewSurfaceProducerTest implements LifecycleOwner {
         CountDownLatch draining = new CountDownLatch(1);
         CountDownLatch stalled = new CountDownLatch(1);
         CountDownLatch released = new CountDownLatch(1);
+        AtomicBoolean aliveAtRelease = new AtomicBoolean(true);
         Thread writer = new Thread(() -> {
             while (stalled.getCount() > 0) {
                 try {
@@ -123,7 +142,10 @@ public class CameraPreviewSurfaceProducerTest implements LifecycleOwner {
         field.set(producer, writer);
         writer.start();
         try {
-            producer.stop(released::countDown);
+            producer.stop(() -> {
+                aliveAtRelease.set(writer.isAlive());
+                released.countDown();
+            });
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             while (draining.getCount() > 0 && System.nanoTime() < deadline) {
                 Shadows.shadowOf(Looper.getMainLooper()).idle();
@@ -135,7 +157,7 @@ public class CameraPreviewSurfaceProducerTest implements LifecycleOwner {
             stalled.countDown();
         }
         assertEquals(true, released.await(5, TimeUnit.SECONDS));
-        assertEquals(false, writer.isAlive());
+        assertEquals(false, aliveAtRelease.get());
     }
 
     @Test

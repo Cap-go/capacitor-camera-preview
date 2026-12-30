@@ -321,10 +321,7 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
             case "switchCamera": {
                 IntPredicate available = awaitCameraAvailability();
                 int facing = requireFlipFacing(lensFacing, payload.get("position"), available);
-                lensFacing = facing;
-                currentZoomRatio = 1.0f;
-                mainHandler.post(this::bindCameraUseCase);
-                return Collections.singletonMap("position", facing == CameraSelector.LENS_FACING_FRONT ? "front" : "rear");
+                return flipCamera(facing);
             }
             case "setZoom": {
                 String raw = payload.containsKey("level") ? payload.get("level") : payload.get("zoom");
@@ -394,7 +391,7 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
                 try {
                     ProcessCameraProvider provider = future.get();
                     cameraProvider = provider;
-                    bindCameraUseCase();
+                    rebindPreview(false);
                     ready.complete((candidate) -> {
                         try {
                             return provider.hasCamera(new CameraSelector.Builder().requireLensFacing(candidate).build());
@@ -422,27 +419,43 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
         return new Size(Math.max(1, (int) Math.round(longer * scale)), Math.max(1, (int) Math.round(shorter * scale)));
     }
 
-    private void bindCameraUseCase() {
+    private Map<String, Object> flipCamera(int facing) {
+        FutureTask<Void> task = new FutureTask<>(() -> {
+            if (!running.get()) throw new IllegalStateException("Camera stopped");
+            lensFacing = facing;
+            currentZoomRatio = 1.0f;
+            rebindPreview(true);
+        }, null);
+        if (Looper.myLooper() == Looper.getMainLooper()) task.run();
+        else if (!mainHandler.post(task)) throw new IllegalStateException("Cannot schedule camera switch");
         try {
-            rebindPreview();
-        } catch (IllegalStateException error) {
+            task.get(10, TimeUnit.SECONDS);
+            return Collections.singletonMap("position", facing == CameraSelector.LENS_FACING_FRONT ? "front" : "rear");
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException | TimeoutException error) {
             Log.w(TAG, "Cannot switch camera preview safely", error);
         }
+        // The client stops this session on a fatal result. Only the stop path may drain a stalled writer.
+        markStopped();
+        task.cancel(false);
+        return Collections.singletonMap("error", "Camera preview rebind failed");
     }
 
-    private void rebindPreview() {
-        if (!running.get()) {
-            return;
-        }
+    void rebindPreview(boolean switching) {
+        if (!running.get()) throw new IllegalStateException("Camera stopped");
         ProcessCameraProvider provider = cameraProvider;
         NativeSurfaceConfig activeConfig = config;
         unbindPreview();
         if (provider == null || activeConfig == null) {
+            if (switching) throw new IllegalStateException("Camera unavailable");
             startFallbackRenderer();
             return;
         }
 
-        CameraSelector selector = selectAvailableCamera(provider);
+        CameraSelector selector = switching
+            ? new CameraSelector.Builder().requireLensFacing(lensFacing).build()
+            : selectAvailableCamera(provider);
         if (selector == null) {
             Log.w(TAG, "No camera found on device; falling back to synthetic test stream");
             startFallbackRenderer();
@@ -451,7 +464,10 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
 
         stopFallbackThread(false);
         LifecycleOwner activity = host.get();
-        if (activity == null || activity.getLifecycle().getCurrentState() == Lifecycle.State.DESTROYED) return;
+        if (activity == null || activity.getLifecycle().getCurrentState() == Lifecycle.State.DESTROYED) {
+            if (switching) throw new IllegalStateException("Camera host unavailable");
+            return;
+        }
         if (lifecycleOwner == null) {
             lifecycleOwner = new SurfaceLifecycleOwner();
             lifecycleOwner.moveToState(Lifecycle.State.CREATED);
@@ -518,6 +534,7 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
             applyZoom(currentZoomRatio);
             applyFlash(currentFlashMode);
         } catch (Throwable t) {
+            if (switching) throw new IllegalStateException("Failed to bind CameraX preview", t);
             Log.w(TAG, "Failed to bind CameraX Preview to inputSurface; using synthetic fallback", t);
             unbindPreview();
             startFallbackRenderer();
