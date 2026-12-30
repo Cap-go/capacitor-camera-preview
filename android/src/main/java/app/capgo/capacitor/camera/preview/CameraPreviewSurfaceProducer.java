@@ -6,11 +6,13 @@ import android.content.pm.PackageManager;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.util.Size;
+import android.view.Display;
 import android.view.Surface;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -38,8 +40,10 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import kotlin.Unit;
 import kotlin.jvm.functions.Function0;
@@ -50,6 +54,29 @@ import kotlin.jvm.functions.Function0;
  * SMPTE color-bar stream when running on an emulator or device without a camera.
  */
 public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
+
+    private static final int SHUTDOWN_TIMEOUT_MS = 1500;
+
+    @Nullable
+    private DisplayManager displayManager;
+
+    private final DisplayManager.DisplayListener rotationListener = new DisplayManager.DisplayListener() {
+        @Override
+        public void onDisplayAdded(int id) {}
+
+        @Override
+        public void onDisplayRemoved(int id) {}
+
+        @Override
+        public void onDisplayChanged(int id) {
+            if (id == Display.DEFAULT_DISPLAY) updateTargetRotation();
+        }
+    };
+
+    private void updateTargetRotation() {
+        Display display = displayManager == null ? null : displayManager.getDisplay(Display.DEFAULT_DISPLAY);
+        if (boundPreview != null && display != null) boundPreview.setTargetRotation(display.getRotation());
+    }
 
     private static final String TAG = "CameraPreviewSurface";
     private static final String PRODUCER_TYPE = "camera-preview";
@@ -166,23 +193,16 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             tearDown.run();
         } else {
-            CountDownLatch latch = new CountDownLatch(1);
-            mainHandler.post(() -> {
-                try {
-                    tearDown.run();
-                } finally {
-                    latch.countDown();
-                }
-            });
-            boolean interrupted = false;
-            while (latch.getCount() != 0) {
-                try {
-                    latch.await();
-                } catch (InterruptedException ignored) {
-                    interrupted = true;
-                }
+            FutureTask<Void> task = new FutureTask<>(tearDown, null);
+            if (!mainHandler.post(task)) throw new IllegalStateException("Camera teardown could not be scheduled");
+            try {
+                task.get(SHUTDOWN_TIMEOUT_MS * 2L, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Camera teardown interrupted", interrupted);
+            } catch (ExecutionException | TimeoutException error) {
+                throw new IllegalStateException("Camera teardown did not complete", error);
             }
-            if (interrupted) Thread.currentThread().interrupt();
         }
         stopFallbackThread();
         inputSurface = null;
@@ -359,24 +379,34 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
         try {
             camera = provider.bindToLifecycle(lifecycleOwner, selector, preview);
             boundPreview = preview;
+            Context context = resolveContext();
+            displayManager = context == null ? null : context.getSystemService(DisplayManager.class);
+            if (displayManager != null) {
+                displayManager.registerDisplayListener(rotationListener, mainHandler);
+                updateTargetRotation();
+            }
             applyZoom(currentZoomRatio);
             applyFlash(currentFlashMode);
         } catch (Throwable t) {
             Log.w(TAG, "Failed to bind CameraX Preview to inputSurface; using synthetic fallback", t);
-            camera = null;
+            unbindPreview();
             startFallbackRenderer();
         }
     }
 
     private void unbindPreview() {
+        if (displayManager != null) {
+            displayManager.unregisterDisplayListener(rotationListener);
+            displayManager = null;
+        }
         Preview previous = boundPreview;
         boundPreview = null;
         camera = null;
+        if (cameraProvider != null && previous != null) cameraProvider.unbind(previous);
         if (renderer != null) {
             renderer.close();
             renderer = null;
         }
-        if (cameraProvider != null && previous != null) cameraProvider.unbind(previous);
     }
 
     @Nullable
@@ -528,23 +558,21 @@ public class CameraPreviewSurfaceProducer implements NativeSurfaceProducer {
 
     private void stopFallbackThread() {
         Thread thread = fallbackThread;
-        fallbackThread = null;
         if (thread != null) {
             thread.interrupt();
             joinThread(thread);
+            fallbackThread = null;
         }
     }
 
     static void joinThread(Thread thread) {
-        boolean interrupted = false;
-        while (thread.isAlive()) {
-            try {
-                thread.join();
-            } catch (InterruptedException ignored) {
-                interrupted = true;
-            }
+        try {
+            thread.join(SHUTDOWN_TIMEOUT_MS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while stopping " + thread.getName(), interrupted);
         }
-        if (interrupted) Thread.currentThread().interrupt();
+        if (thread.isAlive()) throw new IllegalStateException("Timed out stopping " + thread.getName());
     }
 
     @Nullable

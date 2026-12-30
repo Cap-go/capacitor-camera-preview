@@ -138,6 +138,7 @@ extension CameraPreviewSurfaceProducer {
             configureConnection(connection, position: device.position)
         }
 
+        configureFrameRate(device, config: config)
         session.commitConfiguration()
         currentDevice = device
         captureSession = session
@@ -302,6 +303,33 @@ extension CameraPreviewSurfaceProducer {
             session.sessionPreset = .hd1280x720
         } else if session.canSetSessionPreset(.vga640x480) {
             session.sessionPreset = .vga640x480
+        }
+    }
+
+    private func configureFrameRate(_ device: AVCaptureDevice, config: NativeSurfaceConfig) {
+        let requested = Double(config.fps)
+        let width = max(config.width, config.height)
+        let height = min(config.width, config.height)
+        func distance(_ format: AVCaptureDevice.Format) -> Int {
+            let size = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+            return abs(Int(size.width) - width) + abs(Int(size.height) - height)
+        }
+        let compatible = device.formats.filter { format in
+            format.videoSupportedFrameRateRanges.contains { range in
+                range.minFrameRate <= requested && requested <= range.maxFrameRate
+            }
+        }
+        // Keep the preset's default rate when no camera format supports the requested FPS.
+        guard let format = compatible.min(by: { distance($0) < distance($1) }) else { return }
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            device.activeFormat = format
+            let duration = CMTime(value: 1, timescale: CMTimeScale(config.fps))
+            device.activeVideoMinFrameDuration = duration
+            device.activeVideoMaxFrameDuration = duration
+        } catch {
+            return
         }
     }
 
