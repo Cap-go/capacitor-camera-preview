@@ -71,7 +71,7 @@
     "test:config": "bun test scripts/configure-dependencies.test.ts"
   },
   "dependencies": {
-    "@capgo/capacitor-native-surface": "^9.0.3"
+    "@capgo/capacitor-native-surface": "^9.1.0"
   },
   "devDependencies": {
     "@capacitor/android": "^9.0.0",
