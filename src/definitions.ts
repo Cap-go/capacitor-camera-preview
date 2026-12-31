@@ -1307,3 +1307,14 @@ export interface CameraPreviewPlugin {
    */
   getPluginVersion(): Promise<{ version: string }>;
 }
+
+/** Canvas rendering options for CameraPreviewSurface. */
+export interface CameraPreviewSurfaceRenderingOptions {
+  /**
+   * Run WebSocket + WebCodecs + WebGL2 decoding inside an OffscreenCanvas worker when supported.
+   *
+   * Defaults to false. When enabled, create a new canvas and surface for each start.
+   * @default false
+   */
+  useWorker?: boolean;
+}

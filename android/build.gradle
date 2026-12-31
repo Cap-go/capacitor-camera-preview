@@ -17,6 +17,8 @@ buildscript {
 
 apply plugin: 'com.android.library'
 
+def nativeSurface = findProject(':capgo-capacitor-native-surface')
+
 android {
     namespace = "app.capgo.capacitor.camera.preview.capacitorcamerapreview"
     compileSdk = rootProject.hasProperty('compileSdkVersion') ? rootProject.ext.compileSdkVersion : 37
@@ -33,6 +35,19 @@ android {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    sourceSets {
+        main {
+            java.srcDir nativeSurface ? 'src/surface' : 'src/withoutSurface'
+            if (!nativeSurface) {
+                java.exclude '**/CameraPreviewSurfaceProducer.java', '**/CameraSurfaceRenderer.java'
+            }
+        }
+        test {
+            if (!nativeSurface) {
+                java.exclude '**/CameraPreviewSurfaceProducerTest.java'
+            }
         }
     }
     lint {
@@ -52,6 +67,7 @@ repositories {
 dependencies {
     implementation fileTree(dir: 'libs', include: ['*.jar'])
     implementation project(':capacitor-android')
+    if (nativeSurface) implementation nativeSurface
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation 'androidx.exifinterface:exifinterface:1.4.2'
     implementation 'com.google.android.gms:play-services-location:21.4.0'

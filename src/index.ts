@@ -1,13 +1,15 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor } from '@capacitor/core';
 
-import type { CameraPreviewPlugin } from './definitions';
-
-const CameraPreview = registerPlugin<CameraPreviewPlugin>('CameraPreview', {
-  web: () => import('./web').then((m) => new m.CameraPreviewWeb()),
-});
+import { CameraPreview } from './plugin';
 
 export * from './definitions';
 export { CameraPreview };
+export {
+  CameraPreviewSurface,
+  type CameraPreviewSurfaceFlashMode,
+  type CameraPreviewSurfaceOptions,
+  type CameraPreviewSurfacePosition,
+} from './surface';
 
 export async function getBase64FromFilePath(filePath: string): Promise<string> {
   const url = Capacitor.convertFileSrc(filePath);

@@ -76,6 +76,7 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
     @Override
     public void load() {
         registerScreenLockReceiver();
+        CameraSurfaceRegistration.register(getActivity());
     }
 
     @Override

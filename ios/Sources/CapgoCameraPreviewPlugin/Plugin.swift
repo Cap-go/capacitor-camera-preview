@@ -7,6 +7,11 @@ import CoreImage
 import CoreLocation
 import MobileCoreServices
 import UIKit
+#if canImport(CapgoNativeSurfaceCore)
+import CapgoNativeSurfaceCore
+#elseif canImport(CapgoCapacitorNativeSurface)
+import CapgoCapacitorNativeSurface
+#endif
 
 extension UIWindow {
     static var isLandscape: Bool {
@@ -145,6 +150,15 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
     // Store original webview colors to restore them when stopping
     private var originalWebViewBackgroundColor: UIColor?
     private var originalWebViewSubviewColors: [UIView: UIColor] = [:]
+
+    override public func load() {
+        super.load()
+        #if canImport(CapgoNativeSurfaceCore) || canImport(CapgoCapacitorNativeSurface)
+        NativeSurfaceRegistry.shared.registerProducer(type: "camera-preview") {
+            CameraPreviewSurfaceProducer()
+        }
+        #endif
+    }
 
     // MARK: - Transparency Methods
 
@@ -1611,12 +1625,12 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
                 }
 
                 guard let imageDataWithExif = CaptureImageExifEncoder.createImageData(
-                        from: imageToEncode,
-                        quality: Int(quality),
-                        location: locationForExif,
-                        heading: headingForExif,
-                        originalPhotoData: originalPhotoData
-                      )
+                    from: imageToEncode,
+                    quality: Int(quality),
+                    location: locationForExif,
+                    heading: headingForExif,
+                    originalPhotoData: originalPhotoData
+                )
                 else {
                     print("[CameraPreview] Failed to create image data with EXIF")
                     call.reject("Failed to create image data with EXIF")

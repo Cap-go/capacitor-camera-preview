@@ -1,2 +1,4 @@
 include ':capacitor-android'
 project(':capacitor-android').projectDir = new File('../node_modules/@capacitor/android/capacitor')
+include ':capgo-capacitor-native-surface'
+project(':capgo-capacitor-native-surface').projectDir = new File('../node_modules/@capgo/capacitor-native-surface/android')
