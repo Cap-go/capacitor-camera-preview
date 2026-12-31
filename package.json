@@ -38,7 +38,8 @@
     "android/",
     "dist/",
     "ios/",
-    "scripts/configure-dependencies.cjs"
+    "scripts/configure-dependencies.cjs",
+    "scripts/native-surface-hook.cjs"
   ],
   "scripts": {
     "verify": "bun run verify:ios && bun run verify:android && bun run verify:web",
@@ -63,7 +64,10 @@
     "example:install": "cd example-app && bun install --frozen-lockfile",
     "example:build": "bun run build && cd example-app && bun install --frozen-lockfile && bun run build",
     "changelog:ai": "node scripts/generate-ai-changelog.mjs",
-    "capacitor:sync:before": "node scripts/configure-dependencies.cjs",
+    "capacitor:sync:before": "node scripts/configure-dependencies.cjs && node scripts/native-surface-hook.cjs before",
+    "capacitor:sync:after": "node scripts/native-surface-hook.cjs after",
+    "capacitor:update:before": "node scripts/native-surface-hook.cjs before",
+    "capacitor:update:after": "node scripts/native-surface-hook.cjs after",
     "test:config": "bun test scripts/configure-dependencies.test.ts"
   },
   "dependencies": {
