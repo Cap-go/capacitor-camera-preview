@@ -7,6 +7,11 @@ import CoreImage
 import CoreLocation
 import MobileCoreServices
 import UIKit
+#if canImport(CapgoNativeSurfaceCore)
+import CapgoNativeSurfaceCore
+#elseif canImport(CapgoCapacitorNativeSurface)
+import CapgoCapacitorNativeSurface
+#endif
 
 extension UIWindow {
     static var isLandscape: Bool {
@@ -35,7 +40,7 @@ extension UIWindow {
  */
 @objc(CameraPreview)
 public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelegate {
-    private let pluginVersion: String = "9.0.1"
+    private let pluginVersion: String = "9.1.0"
     public let identifier = "CameraPreviewPlugin"
     public let jsName = "CameraPreview"
     public let pluginMethods: [CAPPluginMethod] = [
@@ -145,6 +150,15 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
     // Store original webview colors to restore them when stopping
     private var originalWebViewBackgroundColor: UIColor?
     private var originalWebViewSubviewColors: [UIView: UIColor] = [:]
+
+    override public func load() {
+        super.load()
+        #if canImport(CapgoNativeSurfaceCore) || canImport(CapgoCapacitorNativeSurface)
+        NativeSurfaceRegistry.shared.registerProducer(type: "camera-preview") {
+            CameraPreviewSurfaceProducer()
+        }
+        #endif
+    }
 
     // MARK: - Transparency Methods
 
@@ -1612,12 +1626,12 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelega
                 }
 
                 guard let imageDataWithExif = CaptureImageExifEncoder.createImageData(
-                        from: imageToEncode,
-                        quality: Int(quality),
-                        location: locationForExif,
-                        heading: headingForExif,
-                        originalPhotoData: originalPhotoData
-                      )
+                    from: imageToEncode,
+                    quality: Int(quality),
+                    location: locationForExif,
+                    heading: headingForExif,
+                    originalPhotoData: originalPhotoData
+                )
                 else {
                     print("[CameraPreview] Failed to create image data with EXIF")
                     call.reject("Failed to create image data with EXIF")

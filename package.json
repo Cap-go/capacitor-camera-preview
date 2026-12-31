@@ -1,6 +1,6 @@
 {
   "name": "@capgo/camera-preview",
-  "version": "9.0.1",
+  "version": "9.1.0",
   "description": "Camera preview",
   "license": "MPL-2.0",
   "repository": {
@@ -46,7 +46,7 @@
     "test:ios": "bash ./scripts/test-ios.sh",
     "verify:android": "cd android && ./gradlew clean build test && cd ..",
     "verify:web": "bun run build && bun run test:web && bun run test:config",
-    "test:web": "bun test src/web.stop.test.ts src/web-capture-scaling.test.ts src/web.videoBitrate.test.ts",
+    "test:web": "bun test src/web.stop.test.ts src/web-capture-scaling.test.ts src/web.videoBitrate.test.ts src/surface.test.ts",
     "lint": "bun run eslint && bun run prettier -- --check && bun run swiftlint -- lint",
     "fmt": "bun run eslint -- --fix && bun run prettier -- --write && bun run swiftlint -- --fix --format",
     "eslint": "eslint .",
@@ -65,6 +65,9 @@
     "changelog:ai": "node scripts/generate-ai-changelog.mjs",
     "capacitor:sync:before": "node scripts/configure-dependencies.cjs",
     "test:config": "bun test scripts/configure-dependencies.test.ts"
+  },
+  "dependencies": {
+    "@capgo/capacitor-native-surface": "^9.0.3"
   },
   "devDependencies": {
     "@capacitor/android": "^9.0.0",
