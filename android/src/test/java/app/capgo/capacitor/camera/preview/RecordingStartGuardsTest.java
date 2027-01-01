@@ -34,7 +34,8 @@ public class RecordingStartGuardsTest {
             false,
             pending,
             () -> events.add("start"),
-            (m) -> events.add("error")
+            (m) -> events.add("error"),
+            () -> true
         );
 
         assertFalse(deferred);
@@ -51,7 +52,8 @@ public class RecordingStartGuardsTest {
             true,
             pending,
             () -> events.add("start"),
-            (m) -> events.add("error")
+            (m) -> events.add("error"),
+            () -> true
         );
 
         assertTrue(deferred);
@@ -69,7 +71,7 @@ public class RecordingStartGuardsTest {
         List<String> events = new ArrayList<>();
         AtomicReference<String> error = new AtomicReference<>();
 
-        RecordingStartGuards.deferUntilVideoCaptureBound(true, pending, () -> events.add("start"), error::set);
+        RecordingStartGuards.deferUntilVideoCaptureBound(true, pending, () -> events.add("start"), error::set, () -> true);
         pending.completeError("Camera session stopped before camera rebind completed");
 
         assertTrue(events.isEmpty());
@@ -83,7 +85,7 @@ public class RecordingStartGuardsTest {
         AtomicReference<String> error = new AtomicReference<>();
         pending.enqueue(() -> events.add("frameRate"), (m) -> events.add("frameRateError"));
 
-        RecordingStartGuards.deferUntilVideoCaptureBound(true, pending, () -> events.add("start"), error::set);
+        RecordingStartGuards.deferUntilVideoCaptureBound(true, pending, () -> events.add("start"), error::set, () -> true);
         pending.completeSuccess();
 
         assertEquals(List.of("frameRate", "start"), events);
@@ -97,7 +99,15 @@ public class RecordingStartGuardsTest {
         boolean[] bindStillDeferred = { true };
         Runnable[] start = new Runnable[1];
         start[0] = () -> {
-            if (RecordingStartGuards.deferUntilVideoCaptureBound(bindStillDeferred[0], pending, start[0], (m) -> events.add("error"))) {
+            if (
+                RecordingStartGuards.deferUntilVideoCaptureBound(
+                    bindStillDeferred[0],
+                    pending,
+                    start[0],
+                    (m) -> events.add("error"),
+                    () -> true
+                )
+            ) {
                 events.add("waiting");
                 return;
             }
@@ -110,5 +120,45 @@ public class RecordingStartGuardsTest {
         pending.completeSuccess();
 
         assertEquals(List.of("waiting", "waiting", "start"), events);
+    }
+
+    @Test
+    public void deferUntilVideoCaptureBound_rejectsWhenStopDrainedQueueBeforeEnqueue() {
+        DeferredBindCallbacks pending = new DeferredBindCallbacks();
+        List<String> events = new ArrayList<>();
+        AtomicReference<String> error = new AtomicReference<>();
+        // Stop already ran on the camera executor: running flag cleared and queue drained (empty).
+        boolean[] running = { false };
+        pending.completeError("Camera session stopped before camera rebind completed");
+
+        boolean deferred = RecordingStartGuards.deferUntilVideoCaptureBound(
+            true,
+            pending,
+            () -> events.add("start"),
+            error::set,
+            () -> running[0]
+        );
+
+        assertTrue(deferred);
+        assertEquals(RecordingStartGuards.SESSION_STOPPED_MESSAGE, error.get());
+        assertFalse("stale request must not stay queued after stop", pending.hasPending());
+        // A later bind after a restart must not run the stale start.
+        assertFalse(pending.completeSuccess());
+        assertTrue(events.isEmpty());
+    }
+
+    @Test
+    public void deferUntilVideoCaptureBound_settlesOnceWhenStopDrainsAfterEnqueue() {
+        DeferredBindCallbacks pending = new DeferredBindCallbacks();
+        List<String> errors = new ArrayList<>();
+        boolean[] running = { true };
+
+        RecordingStartGuards.deferUntilVideoCaptureBound(true, pending, () -> errors.add("start"), errors::add, () -> running[0]);
+        // Stop runs after the enqueue: clears the flag, then drains the queue.
+        running[0] = false;
+        pending.completeError("Camera session stopped before camera rebind completed");
+
+        assertEquals(List.of("Camera session stopped before camera rebind completed"), errors);
+        assertFalse(pending.hasPending());
     }
 }

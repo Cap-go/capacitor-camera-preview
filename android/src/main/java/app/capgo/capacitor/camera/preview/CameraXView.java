@@ -200,7 +200,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         new ConcurrentHashMap<>();
     private static final Object enumeratedDeviceCacheLock = new Object();
     private static volatile boolean enumeratedDeviceCacheRefreshInProgress = false;
-    private boolean isRunning = false;
+    private volatile boolean isRunning = false;
     private Size currentPreviewResolution = null;
     private volatile boolean viewportCropEnabled = false;
     private volatile boolean pendingViewportRebind = false;
@@ -5768,7 +5768,18 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                 }
                 // A deferred rebind replaced videoCapture without binding it. Wait for the bind so the
                 // call only resolves once recording runs on a bound VideoCapture.
-                if (RecordingStartGuards.deferUntilVideoCaptureBound(videoCaptureBindDeferred, pendingRebindCallbacks, this, onError)) {
+                if (
+                    RecordingStartGuards.deferUntilVideoCaptureBound(
+                        videoCaptureBindDeferred,
+                        pendingRebindCallbacks,
+                        this,
+                        onError,
+                        () -> isRunning
+                    )
+                ) {
+                    if (!isRunning) {
+                        return;
+                    }
                     pendingViewportRebind = true;
                     maybePerformPendingViewportRebind();
                     return;
