@@ -4228,12 +4228,22 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                     throw new Exception("Unsupported frame rate " + frameRate + " for the active camera");
                 }
 
+                // A later setVideoFrameRate can replace this request while a deferred rebind is pending.
+                // Only report success if this request's rate is still the configured one after the bind.
+                Runnable settleIfCurrent = () -> {
+                    if (!RecordingStartGuards.frameRateMatches(configuredVideoFrameRate, frameRate)) {
+                        onError.accept("Video frame rate request was superseded before the camera rebind completed");
+                        return;
+                    }
+                    onSuccess.run();
+                };
+
                 boolean sameConfiguredRate =
                     java.util.Objects.equals(configuredVideoFrameRate, frameRate) &&
                     java.util.Objects.equals(configuredVideoFrameRateRange, advertisedRange);
                 if (sameConfiguredRate && isRunning && cameraProvider != null) {
                     if (pendingRebindCallbacks.hasPending()) {
-                        pendingRebindCallbacks.enqueue(onSuccess, onError);
+                        pendingRebindCallbacks.enqueue(settleIfCurrent, onError);
                         return;
                     }
                     onSuccess.run();
@@ -4243,7 +4253,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                 configuredVideoFrameRate = frameRate;
                 configuredVideoFrameRateRange = advertisedRange;
                 if (isRunning && cameraProvider != null) {
-                    pendingRebindCallbacks.enqueue(onSuccess, (message) -> {
+                    pendingRebindCallbacks.enqueue(settleIfCurrent, (message) -> {
                         configuredVideoFrameRate = previousFrameRate;
                         configuredVideoFrameRateRange = previousRange;
                         onError.accept(message);
@@ -5744,6 +5754,10 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         Runnable startRecording = new Runnable() {
             @Override
             public void run() {
+                if (!isRunning) {
+                    onError.accept("Camera session stopped before recording could start");
+                    return;
+                }
                 if (!isSessionMirrorReadyForRecording(requestedMirror)) {
                     onError.accept("Camera mirror configuration changed before recording could start");
                     return;

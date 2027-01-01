@@ -6,13 +6,15 @@ import java.util.function.Consumer;
  * Queues success and error callbacks across multiple deferred {@code bindCameraUseCases()} runs.
  * Later enqueues chain after earlier ones on success. On error every queued handler runs, newest
  * first, so each request settles and state rollbacks unwind back to the original values.
+ * Queue mutations are synchronized because stop can settle the queue from the camera executor
+ * while the main executor enqueues; callbacks always run outside the lock.
  */
 final class DeferredBindCallbacks {
 
     private Runnable pendingSuccess;
     private Consumer<String> pendingError;
 
-    void enqueue(Runnable onSuccess, Consumer<String> onError) {
+    synchronized void enqueue(Runnable onSuccess, Consumer<String> onError) {
         if (onSuccess == null) {
             throw new IllegalArgumentException("onSuccess is required");
         }
@@ -43,31 +45,37 @@ final class DeferredBindCallbacks {
     }
 
     boolean completeSuccess() {
-        if (pendingSuccess == null) {
-            return false;
+        Runnable callback;
+        synchronized (this) {
+            if (pendingSuccess == null) {
+                return false;
+            }
+            callback = pendingSuccess;
+            clear();
         }
-        Runnable callback = pendingSuccess;
-        clear();
         callback.run();
         return true;
     }
 
     boolean completeError(String message) {
-        if (pendingError == null) {
-            return false;
+        Consumer<String> callback;
+        synchronized (this) {
+            if (pendingError == null) {
+                return false;
+            }
+            callback = pendingError;
+            clear();
         }
-        Consumer<String> callback = pendingError;
-        clear();
         callback.accept(message);
         return true;
     }
 
-    void clear() {
+    synchronized void clear() {
         pendingSuccess = null;
         pendingError = null;
     }
 
-    boolean hasPending() {
+    synchronized boolean hasPending() {
         return pendingSuccess != null;
     }
 }

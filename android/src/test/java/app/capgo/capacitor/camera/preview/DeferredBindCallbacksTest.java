@@ -6,6 +6,8 @@ import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicIntegerArray;
 import org.junit.Test;
 
 public class DeferredBindCallbacksTest {
@@ -68,6 +70,46 @@ public class DeferredBindCallbacksTest {
             // the later handler failure still propagates
         }
         assertEquals(List.of("first:boom"), errors);
+        assertFalse(pending.hasPending());
+    }
+
+    @Test
+    public void concurrentEnqueueAndStop_settlesEveryRequestExactlyOnce() throws Exception {
+        DeferredBindCallbacks pending = new DeferredBindCallbacks();
+        final int requests = 2000;
+        AtomicIntegerArray settled = new AtomicIntegerArray(requests);
+        CountDownLatch start = new CountDownLatch(1);
+        Thread producer = new Thread(() -> {
+            try {
+                start.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            for (int i = 0; i < requests; i++) {
+                final int id = i;
+                pending.enqueue(() -> settled.incrementAndGet(id), (message) -> settled.incrementAndGet(id));
+            }
+        });
+        Thread stopper = new Thread(() -> {
+            try {
+                start.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            for (int i = 0; i < requests; i++) {
+                pending.completeError("stopped");
+            }
+        });
+        producer.start();
+        stopper.start();
+        start.countDown();
+        producer.join();
+        stopper.join();
+        pending.completeError("stopped");
+
+        for (int i = 0; i < requests; i++) {
+            assertEquals("request " + i + " settled count", 1, settled.get(i));
+        }
         assertFalse(pending.hasPending());
     }
 }
