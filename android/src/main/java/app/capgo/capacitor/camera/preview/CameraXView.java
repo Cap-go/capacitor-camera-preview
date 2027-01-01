@@ -4102,7 +4102,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                 }
                 if (sessionConfig.isMirrorFrontCamera() == mirrorFrontCamera) {
                     if (pendingRebindCallbacks.hasPending()) {
-                        pendingRebindCallbacks.enqueue(onSuccess, onError);
+                        pendingRebindCallbacks.enqueueWhileRunning(onSuccess, onError, () -> isRunning, REBIND_STOPPED_MESSAGE);
                         return;
                     }
                     onSuccess.run();
@@ -4110,8 +4110,9 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                 }
                 sessionConfig.setMirrorFrontCamera(mirrorFrontCamera);
                 if (sessionConfig.isVideoModeEnabled() && isRunning && cameraProvider != null) {
-                    pendingRebindCallbacks.enqueue(onSuccess, onError);
-                    bindCameraUseCases();
+                    if (pendingRebindCallbacks.enqueueWhileRunning(onSuccess, onError, () -> isRunning, REBIND_STOPPED_MESSAGE)) {
+                        bindCameraUseCases();
+                    }
                     return;
                 }
                 onSuccess.run();
@@ -4121,8 +4122,10 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         });
     }
 
+    private static final String REBIND_STOPPED_MESSAGE = "Camera session stopped before camera rebind completed";
+
     private void rejectPendingFrameRateBindOnStop() {
-        completePendingFrameRateBindError("Camera session stopped before camera rebind completed");
+        completePendingFrameRateBindError(REBIND_STOPPED_MESSAGE);
     }
 
     private void completePendingFrameRateBindSuccess() {
@@ -4243,7 +4246,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                     java.util.Objects.equals(configuredVideoFrameRateRange, advertisedRange);
                 if (sameConfiguredRate && isRunning && cameraProvider != null) {
                     if (pendingRebindCallbacks.hasPending()) {
-                        pendingRebindCallbacks.enqueue(settleIfCurrent, onError);
+                        pendingRebindCallbacks.enqueueWhileRunning(settleIfCurrent, onError, () -> isRunning, REBIND_STOPPED_MESSAGE);
                         return;
                     }
                     onSuccess.run();
@@ -4253,12 +4256,19 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                 configuredVideoFrameRate = frameRate;
                 configuredVideoFrameRateRange = advertisedRange;
                 if (isRunning && cameraProvider != null) {
-                    pendingRebindCallbacks.enqueue(settleIfCurrent, (message) -> {
-                        configuredVideoFrameRate = previousFrameRate;
-                        configuredVideoFrameRateRange = previousRange;
-                        onError.accept(message);
-                    });
-                    bindCameraUseCases();
+                    boolean stillRunning = pendingRebindCallbacks.enqueueWhileRunning(
+                        settleIfCurrent,
+                        (message) -> {
+                            configuredVideoFrameRate = previousFrameRate;
+                            configuredVideoFrameRateRange = previousRange;
+                            onError.accept(message);
+                        },
+                        () -> isRunning,
+                        REBIND_STOPPED_MESSAGE
+                    );
+                    if (stillRunning) {
+                        bindCameraUseCases();
+                    }
                     return;
                 }
                 onSuccess.run();

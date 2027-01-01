@@ -112,4 +112,61 @@ public class DeferredBindCallbacksTest {
         }
         assertFalse(pending.hasPending());
     }
+
+    @Test
+    public void enqueueWhileRunning_rejectsRequestEnqueuedAfterStopDrained() {
+        DeferredBindCallbacks callbacks = new DeferredBindCallbacks();
+        List<String> events = new ArrayList<>();
+        // Stop already cleared the running flag and drained the (empty) queue on the camera executor.
+        callbacks.completeError("drained");
+
+        boolean running = callbacks.enqueueWhileRunning(
+            () -> events.add("success"),
+            (m) -> events.add("error:" + m),
+            () -> false,
+            "stopped"
+        );
+
+        assertFalse(running);
+        assertEquals(List.of("error:stopped"), events);
+        assertFalse(callbacks.hasPending());
+        assertFalse("a later bind must not run the stale request", callbacks.completeSuccess());
+        assertEquals(List.of("error:stopped"), events);
+    }
+
+    @Test
+    public void enqueueWhileRunning_rejectsEveryStaleRequestOnceWhenChainedBehindPending() {
+        DeferredBindCallbacks callbacks = new DeferredBindCallbacks();
+        List<String> events = new ArrayList<>();
+        boolean[] running = { true };
+        callbacks.enqueue(() -> events.add("first"), (m) -> events.add("firstError:" + m));
+        // Stop clears the flag between the caller's hasPending() read and its enqueue.
+        running[0] = false;
+
+        boolean stillRunning = callbacks.enqueueWhileRunning(
+            () -> events.add("second"),
+            (m) -> events.add("secondError:" + m),
+            () -> running[0],
+            "stopped"
+        );
+        // Stop's own drain then finds nothing left.
+        assertFalse(callbacks.completeError("drained"));
+
+        assertFalse(stillRunning);
+        assertEquals(List.of("secondError:stopped", "firstError:stopped"), events);
+        assertFalse(callbacks.hasPending());
+    }
+
+    @Test
+    public void enqueueWhileRunning_keepsRequestQueuedWhileSessionRuns() {
+        DeferredBindCallbacks callbacks = new DeferredBindCallbacks();
+        List<String> events = new ArrayList<>();
+
+        assertTrue(callbacks.enqueueWhileRunning(() -> events.add("success"), (m) -> events.add("error"), () -> true, "stopped"));
+        assertTrue(callbacks.hasPending());
+        assertTrue(events.isEmpty());
+
+        assertTrue(callbacks.completeSuccess());
+        assertEquals(List.of("success"), events);
+    }
 }

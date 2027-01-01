@@ -39,10 +39,7 @@ final class RecordingStartGuards {
         if (!videoCaptureBindDeferred) {
             return false;
         }
-        pendingBinds.enqueue(retryStart, onError);
-        if (!sessionRunning.getAsBoolean()) {
-            pendingBinds.completeError(SESSION_STOPPED_MESSAGE);
-        }
+        pendingBinds.enqueueWhileRunning(retryStart, onError, sessionRunning, SESSION_STOPPED_MESSAGE);
         return true;
     }
 }

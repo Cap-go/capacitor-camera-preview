@@ -44,6 +44,30 @@ final class DeferredBindCallbacks {
         };
     }
 
+    /**
+     * Enqueues like {@link #enqueue} and then re-checks {@code sessionRunning}. Stop clears the running
+     * flag on the camera executor before it drains this queue, while callers enqueue from the main
+     * executor. A request enqueued after that drain would never settle, so when the session is no
+     * longer running the queue is rejected with {@code stoppedMessage}. Each request still settles
+     * exactly once because draining is synchronized.
+     *
+     * @return true when the session was still running after the enqueue; false when the queue was
+     *     rejected and the caller must not schedule a bind.
+     */
+    boolean enqueueWhileRunning(
+        Runnable onSuccess,
+        Consumer<String> onError,
+        java.util.function.BooleanSupplier sessionRunning,
+        String stoppedMessage
+    ) {
+        enqueue(onSuccess, onError);
+        if (sessionRunning.getAsBoolean()) {
+            return true;
+        }
+        completeError(stoppedMessage);
+        return false;
+    }
+
     boolean completeSuccess() {
         Runnable callback;
         synchronized (this) {
