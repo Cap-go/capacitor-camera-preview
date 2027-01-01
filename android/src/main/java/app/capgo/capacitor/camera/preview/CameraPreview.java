@@ -2414,6 +2414,11 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
                     new CameraXView.BarcodeScannerStartCallback() {
                         @Override
                         public void onStarted() {
+                            // stop() may already have rejected this start; a late callback must not
+                            // settle it twice or clobber a replacement start.
+                            if (!isActiveStartCall(call)) {
+                                return;
+                            }
                             markActiveBarcodeScanner(formats, detectionInterval);
                             resolveCameraStartCall(call, result);
                         }
@@ -2432,7 +2437,14 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
         restartBarcodeScannerAfterCameraResumeIfNeeded();
     }
 
+    private boolean isActiveStartCall(PluginCall call) {
+        return call != null && call.getCallbackId() != null && call.getCallbackId().equals(cameraStartCallbackId);
+    }
+
     private void resolveCameraStartCall(PluginCall call, JSObject result) {
+        if (!isActiveStartCall(call)) {
+            return;
+        }
         call.resolve(result);
         bridge.releaseCall(call);
         cameraStartCallbackId = null; // Prevent re-use
@@ -2455,6 +2467,9 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
     }
 
     private void rejectCameraStartCall(PluginCall call, String message) {
+        if (!isActiveStartCall(call)) {
+            return;
+        }
         call.reject(message);
         bridge.releaseCall(call);
         cameraStartCallbackId = null;

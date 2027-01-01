@@ -1,6 +1,7 @@
 package app.capgo.capacitor.camera.preview;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.notNull;
@@ -19,8 +20,10 @@ import com.getcapacitor.JSObject;
 import com.getcapacitor.MessageHandler;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.PluginCall;
+import java.util.List;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
@@ -72,6 +75,70 @@ public class CameraPreviewStopPendingStartTest {
 
             // The first start is never settled a second time.
             verify(handler, times(1)).sendResponseMessage(eq(firstStart), any(), any());
+        }
+    }
+
+    private static CameraPreview newPlugin(Bridge bridge) {
+        AppCompatActivity activity = Robolectric.buildActivity(AppCompatActivity.class).get();
+        WebView webView = new WebView(activity);
+        new FrameLayout(activity).addView(webView);
+        when(bridge.getActivity()).thenReturn(activity);
+        when(bridge.getContext()).thenReturn(activity);
+        when(bridge.getWebView()).thenReturn(webView);
+        CameraPreview plugin = new CameraPreview() {
+            @Override
+            public PermissionState getPermissionState(String alias) {
+                return PermissionState.GRANTED;
+            }
+        };
+        plugin.setBridge(bridge);
+        return plugin;
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void lateBarcodeCallbacksAfterStopDoNotSettleTwiceOrClobberReplacementStart() {
+        Bridge bridge = mock(Bridge.class);
+        CameraPreview plugin = newPlugin(bridge);
+        MessageHandler handler = mock(MessageHandler.class);
+        JSObject options = new JSObject().put("position", "front").put("toBack", false).put("barcodeScanner", true);
+
+        try (var views = mockConstruction(CameraXView.class)) {
+            PluginCall firstStart = new PluginCall(handler, "CameraPreview", "start-1", "start", options);
+            when(bridge.getSavedCall("start-1")).thenReturn(firstStart);
+            plugin.start(firstStart);
+            CameraXView firstView = views.constructed().get(0);
+
+            // Preview is ready; barcode startup is queued and has not reported back yet.
+            plugin.onCameraStarted(640, 480, 0, 0);
+            var barcodeCallback = ArgumentCaptor.forClass(CameraXView.BarcodeScannerStartCallback.class);
+            verify(firstView).startBarcodeScanner(any(List.class), anyInt(), barcodeCallback.capture());
+
+            plugin.stop(new PluginCall(handler, "CameraPreview", "stop-1", "stop", new JSObject()));
+            verify(handler, times(1)).sendResponseMessage(eq(firstStart), isNull(), notNull());
+
+            // Replacement start before the stale barcode callbacks arrive.
+            PluginCall secondStart = new PluginCall(
+                handler,
+                "CameraPreview",
+                "start-2",
+                "start",
+                new JSObject().put("position", "front").put("toBack", false)
+            );
+            when(bridge.getSavedCall("start-2")).thenReturn(secondStart);
+            plugin.start(secondStart);
+
+            barcodeCallback.getValue().onError("late barcode failure");
+            barcodeCallback.getValue().onStarted();
+
+            // The canceled start is settled exactly once and the replacement is untouched.
+            verify(handler, times(1)).sendResponseMessage(eq(firstStart), any(), any());
+            verify(handler, never()).sendResponseMessage(eq(secondStart), any(), any());
+
+            // The replacement start still resolves when its camera reports ready.
+            plugin.onCameraStarted(640, 480, 0, 0);
+            verify(handler, times(1)).sendResponseMessage(eq(secondStart), notNull(), isNull());
+            verify(bridge, times(1)).releaseCall(secondStart);
         }
     }
 }
