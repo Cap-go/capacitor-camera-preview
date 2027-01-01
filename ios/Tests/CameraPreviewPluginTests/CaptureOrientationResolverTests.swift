@@ -27,4 +27,16 @@ final class CaptureOrientationResolverTests: XCTestCase {
         )
         XCTAssertFalse(CaptureOrientationResolver.usesDeviceOrientation(mode: "preview"))
     }
+
+    func testExplicitRotationBypassesMode() {
+        XCTAssertEqual(
+            CaptureOrientationResolver.resolveOrientation(
+                mode: "preview",
+                previewOrientation: .portrait,
+                deviceOrientation: .landscapeLeft,
+                rotationDegrees: 90
+            ),
+            .landscapeRight
+        )
+    }
 }

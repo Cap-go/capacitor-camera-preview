@@ -28,6 +28,14 @@ import type {
   VideoQuality,
 } from './definitions';
 import { DeviceType } from './definitions';
+import {
+  canvasSizeFor,
+  captureOutputMatrix,
+  fitCaptureWithinMaxDimensions,
+  outputSizeForCaptureRotation,
+  parseCaptureRotation,
+  scratchMaxDimensionsForRotation,
+} from './web-capture-rotation';
 import { getWebCaptureImageDrawRects } from './web-capture-scaling';
 
 type WebPermissionState = 'granted' | 'denied' | 'prompt';
@@ -684,6 +692,14 @@ export class CameraPreviewWeb extends WebPlugin implements CameraPreviewPlugin {
 
   async capture(options: CameraPreviewPictureOptions): Promise<any> {
     return new Promise((resolve, reject) => {
+      let rotation;
+      try {
+        rotation = parseCaptureRotation(options.rotation);
+      } catch (error) {
+        reject(error);
+        return;
+      }
+
       const video = document.getElementById(DEFAULT_VIDEO_ID) as HTMLVideoElement;
       if (!video?.srcObject) {
         reject(new Error('camera is not running'));
@@ -695,58 +711,45 @@ export class CameraPreviewWeb extends WebPlugin implements CameraPreviewPlugin {
       let base64EncodedImage;
 
       if (video && video.videoWidth > 0 && video.videoHeight > 0) {
+        const scratch = document.createElement('canvas');
+        const scratchContext = scratch.getContext('2d');
         const canvas = document.createElement('canvas');
         const context = canvas.getContext('2d');
 
-        // Calculate capture dimensions
-        let captureWidth = video.videoWidth;
-        let captureHeight = video.videoHeight;
+        const scratchLimits = scratchMaxDimensionsForRotation(options.width, options.height, rotation);
+        const fitted = canvasSizeFor(
+          fitCaptureWithinMaxDimensions(
+            video.videoWidth,
+            video.videoHeight,
+            scratchLimits.maxWidth,
+            scratchLimits.maxHeight,
+          ),
+        );
+        const captureWidth = fitted.width;
+        const captureHeight = fitted.height;
 
-        // If width or height is specified, resize to fit within both maximums while maintaining aspect ratio
-        if (options.width || options.height) {
-          const originalAspectRatio = video.videoWidth / video.videoHeight;
-          const targetWidth = options.width || video.videoWidth;
-          const targetHeight = options.height || video.videoHeight;
+        scratch.width = captureWidth;
+        scratch.height = captureHeight;
 
-          // Calculate dimensions that fit within both maximums
-          if (options.width && options.height) {
-            // Both dimensions specified - fit within both
-            const maxAspectRatio = targetWidth / targetHeight;
-            if (originalAspectRatio > maxAspectRatio) {
-              // Original is wider - fit by width
-              captureWidth = targetWidth;
-              captureHeight = targetWidth / originalAspectRatio;
-            } else {
-              // Original is taller - fit by height
-              captureWidth = targetHeight * originalAspectRatio;
-              captureHeight = targetHeight;
-            }
-          } else if (options.width) {
-            // Only width specified - maintain aspect ratio
-            captureWidth = targetWidth;
-            captureHeight = targetWidth / originalAspectRatio;
-          } else {
-            // Only height specified - maintain aspect ratio
-            captureWidth = targetHeight * originalAspectRatio;
-            captureHeight = targetHeight;
-          }
-        }
-
-        canvas.width = captureWidth;
-        canvas.height = captureHeight;
-
-        // Opt-in selfie-style mirror for front camera captures.
-        if (!this.isBackCamera && options.mirrorFrontCamera === true) {
-          context?.translate(captureWidth, 0);
-          context?.scale(-1, 1);
-        }
         const { sx, sy, sWidth, sHeight, dx, dy, dWidth, dHeight } = getWebCaptureImageDrawRects(
           video.videoWidth,
           video.videoHeight,
           captureWidth,
           captureHeight,
         );
-        context?.drawImage(video, sx, sy, sWidth, sHeight, dx, dy, dWidth, dHeight);
+        scratchContext?.drawImage(video, sx, sy, sWidth, sHeight, dx, dy, dWidth, dHeight);
+
+        // Clockwise canvas rotation of the MediaStream frame (see `rotation` JSDoc on `capture()`).
+        const outputSize = outputSizeForCaptureRotation(captureWidth, captureHeight, rotation);
+        canvas.width = outputSize.width;
+        canvas.height = outputSize.height;
+        // Opt-in selfie-style mirror for front camera captures, applied to the rotated output
+        // so it stays a horizontal mirror of the final photo.
+        const mirrorHorizontally = !this.isBackCamera && options.mirrorFrontCamera === true;
+        const matrix = captureOutputMatrix(captureWidth, captureHeight, rotation, mirrorHorizontally);
+        context?.setTransform(matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]);
+        context?.drawImage(scratch, 0, 0);
+        context?.setTransform(1, 0, 0, 1, 0, 0);
 
         if (options.saveToGallery) {
           // saveToGallery is not supported on web

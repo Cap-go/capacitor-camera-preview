@@ -471,6 +471,12 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
             return;
         }
 
+        // Reject a bad rotation before any permission prompt or location lookup.
+        if (CaptureRotation.isInvalidSentinel(CaptureRotation.parseDegrees(call))) {
+            call.reject(CaptureRotation.INVALID_ROTATION_MESSAGE);
+            return;
+        }
+
         final boolean withExifLocation = Boolean.TRUE.equals(call.getBoolean("withExifLocation", false));
 
         if (withExifLocation) {
@@ -542,6 +548,11 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
         final boolean embedLocation = Boolean.TRUE.equals(call.getBoolean("embedLocation"));
         final boolean mirrorFrontCamera = Boolean.TRUE.equals(call.getBoolean("mirrorFrontCamera"));
         final String orientation = call.getString("orientation", CaptureOrientationResolver.ORIENTATION_DEVICE);
+        Integer rotationDegrees = CaptureRotation.parseDegrees(call);
+        if (CaptureRotation.isInvalidSentinel(rotationDegrees)) {
+            call.reject(CaptureRotation.INVALID_ROTATION_MESSAGE);
+            return;
+        }
 
         cameraXView.capturePhoto(
             quality,
@@ -552,7 +563,8 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
             embedTimestamp,
             embedLocation,
             mirrorFrontCamera,
-            orientation
+            orientation,
+            rotationDegrees
         );
     }
 
@@ -2998,6 +3010,12 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
             return;
         }
         try {
+            // Validate rotation first so a rejected call leaves codec, bitrate and stabilization untouched.
+            Integer rotationDegrees = CaptureRotation.parseDegrees(call);
+            if (CaptureRotation.isInvalidSentinel(rotationDegrees)) {
+                call.reject(CaptureRotation.INVALID_ROTATION_MESSAGE);
+                return;
+            }
             applyVideoCodecFromCall(call);
             applyVideoBitrateFromCall(call);
             applyVideoStabilizationFromCall(call);
@@ -3008,6 +3026,7 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
                 getMaxFileSize(call),
                 frameRate,
                 mirrorFrontCamera,
+                rotationDegrees,
                 call::resolve,
                 (message) -> call.reject("Failed to start video recording: " + message)
             );

@@ -28,4 +28,12 @@ public class CaptureOrientationResolverTest {
         assertEquals(Surface.ROTATION_270, CaptureOrientationResolver.resolveRotation("preview", Surface.ROTATION_270, Surface.ROTATION_0));
         assertFalse(CaptureOrientationResolver.usesDeviceOrientation("preview"));
     }
+
+    @Test
+    public void explicitRotationBypassesMode() {
+        assertEquals(
+            Surface.ROTATION_180,
+            CaptureOrientationResolver.resolveRotation("device", Surface.ROTATION_0, Surface.ROTATION_90, 180)
+        );
+    }
 }
