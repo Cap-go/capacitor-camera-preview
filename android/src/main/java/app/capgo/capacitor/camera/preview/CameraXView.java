@@ -1102,6 +1102,10 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
     private void bindCameraUseCases() {
         if (cameraProvider == null) return;
         mainExecutor.execute(() -> {
+            // Stop can run after enqueue. The initial bind also runs before isRunning becomes true.
+            if (isStopping() || lifecycleRegistry.getCurrentState() == Lifecycle.State.DESTROYED) {
+                return;
+            }
             boolean acquiredRebindGuard = false;
             try {
                 if (previewView != null && (previewView.getWidth() <= 0 || previewView.getHeight() <= 0) && !isRunning) {

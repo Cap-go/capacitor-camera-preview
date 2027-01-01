@@ -4,14 +4,19 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.robolectric.util.ReflectionHelpers.getField;
 import static org.robolectric.util.ReflectionHelpers.setField;
 
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
+import android.os.Looper;
 import android.util.Range;
 import androidx.camera.core.ImageCapture;
 import androidx.camera.lifecycle.ProcessCameraProvider;
+import androidx.lifecycle.Lifecycle;
 import app.capgo.capacitor.camera.preview.model.CameraSessionConfiguration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -52,7 +57,7 @@ public class RecordingStopOrderingTest {
             }
         };
         config = new CameraSessionConfiguration(
-            "device",
+            null, // Select by position so a stale bind can reach the provider without a physical device.
             "front",
             0,
             0,
@@ -86,7 +91,6 @@ public class RecordingStopOrderingTest {
 
     @Test
     public void startMirroredSessionThenMatchingRecordingDoesNotRebind() {
-        // #503: start({ mirrorFrontCamera: true }) then startRecordVideo with an omitted (inherited) or matching mirror.
         config.setMirrorFrontCamera(true);
         requestRecording(true);
         main.remove().run();
@@ -144,12 +148,43 @@ public class RecordingStopOrderingTest {
     }
 
     @Test
-    public void stopAfterEnqueueRollsBackMirror() {
+    public void stopAfterEnqueueRollsBackMirrorAndSkipsQueuedBind() {
+        ProcessCameraProvider provider = getField(view, "cameraProvider");
         requestRecording(true);
         main.remove().run();
         assertTrue(config.isMirrorFrontCamera());
         view.stopSession();
         assertFalse(config.isMirrorFrontCamera());
+        assertEquals(1, events.size());
+        assertTrue(events.get(0).startsWith("rejected: "));
+
+        assertFalse(view.isRunning());
+        main.remove().run(); // Run the queued bind before teardown, which legitimately calls unbindAll.
+        verifyNoInteractions(provider);
+        assertFalse(view.isRunning());
+        assertFalse(config.isMirrorFrontCamera());
+        assertEquals(1, events.size());
+    }
+
+    @Test
+    public void queuedMirrorBindAfterTeardownDoesNotTouchProvider() {
+        Shadows.shadowOf(Looper.getMainLooper()).idle(); // Let the view lifecycle reach CREATED.
+        ProcessCameraProvider provider = getField(view, "cameraProvider");
+        config.setMirrorFrontCamera(true);
+        requestRecording(false);
+        main.remove().run();
+        assertFalse(config.isMirrorFrontCamera());
+        Runnable bind = main.remove();
+        view.stopSession();
+        main.remove().run(); // Teardown clears the pending stop flag.
+        verify(provider).unbindAll();
+        assertFalse(view.isStopping());
+        assertEquals(Lifecycle.State.DESTROYED, view.getLifecycle().getCurrentState());
+
+        bind.run();
+        verifyNoMoreInteractions(provider);
+        assertFalse(view.isRunning());
+        assertTrue(config.isMirrorFrontCamera());
         assertEquals(1, events.size());
         assertTrue(events.get(0).startsWith("rejected: "));
     }
