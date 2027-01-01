@@ -15,7 +15,7 @@ export interface CameraPreviewConfig {
   /**
    * Compile in the GPU-to-canvas camera (`CameraPreviewSurface`, built on Native Surface).
    * Disabled by default. Run `bunx cap sync` and rebuild the native app after changing it.
-   * The sync hook adds the native code for Swift Package Manager and Android; CocoaPods apps also add the Podfile lines from the README.
+   * Nothing else to install: the sync hook adds the native code on iOS and Android.
    * @default false
    */
   nativeSurface?: boolean;
