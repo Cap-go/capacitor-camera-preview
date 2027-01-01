@@ -855,6 +855,10 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
                 rotationOverlay = null;
             }
 
+            // stop() resolves now and the stopped view skips its queued initial bind, so a start() that
+            // has not completed yet would never settle. Reject it here, exactly once.
+            rejectPendingStartOnStop();
+
             if (cameraXView != null) {
                 cameraXView.stopSession();
                 // If force is true, always drop the reference
@@ -2433,6 +2437,21 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
         bridge.releaseCall(call);
         cameraStartCallbackId = null; // Prevent re-use
         resetPendingStartBarcodeScanner();
+    }
+
+    static final String START_STOPPED_MESSAGE = "Camera session stopped before start completed";
+
+    private void rejectPendingStartOnStop() {
+        String callbackId = cameraStartCallbackId;
+        if (callbackId == null || callbackId.isEmpty()) {
+            return;
+        }
+        PluginCall pending = bridge.getSavedCall(callbackId);
+        if (pending == null) {
+            cameraStartCallbackId = null;
+            return;
+        }
+        rejectCameraStartCall(pending, START_STOPPED_MESSAGE);
     }
 
     private void rejectCameraStartCall(PluginCall call, String message) {
