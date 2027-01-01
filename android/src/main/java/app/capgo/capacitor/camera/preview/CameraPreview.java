@@ -408,6 +408,9 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
         if (force && cameraXView != null) {
             try {
                 Log.d(TAG, "start: force=true, force stopping camera regardless of state");
+                // The replaced session's start() would otherwise never settle once this call takes
+                // over cameraStartCallbackId, so reject it first (late callbacks are ignored by id).
+                rejectPendingStartOnStop();
                 // Force stop the camera session no matter what state it's in
                 cameraXView.stopSession();
                 cameraXView = null;
@@ -858,6 +861,9 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
             // stop() resolves now and the stopped view skips its queued initial bind, so a start() that
             // has not completed yet would never settle. Reject it here, exactly once.
             rejectPendingStartOnStop();
+            // A start queued behind an earlier deferred stop was requested before this stop, so it must
+            // not replay when the old view finishes tearing down. Starts queued after this stop still replay.
+            rejectQueuedStartOnStop();
 
             if (cameraXView != null) {
                 cameraXView.stopSession();
@@ -2464,6 +2470,17 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
             return;
         }
         rejectCameraStartCall(pending, START_STOPPED_MESSAGE);
+    }
+
+    private void rejectQueuedStartOnStop() {
+        PluginCall queued;
+        synchronized (pendingStartLock) {
+            queued = pendingStartCall;
+            pendingStartCall = null;
+        }
+        if (queued != null) {
+            queued.reject(START_STOPPED_MESSAGE);
+        }
     }
 
     private void rejectCameraStartCall(PluginCall call, String message) {

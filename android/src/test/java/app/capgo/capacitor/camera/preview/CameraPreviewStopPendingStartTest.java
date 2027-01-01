@@ -141,4 +141,66 @@ public class CameraPreviewStopPendingStartTest {
             verify(bridge, times(1)).releaseCall(secondStart);
         }
     }
+
+    @Test
+    public void forcedRestartRejectsReplacedPendingStartOnce() {
+        Bridge bridge = mock(Bridge.class);
+        CameraPreview plugin = newPlugin(bridge);
+        MessageHandler handler = mock(MessageHandler.class);
+
+        try (var views = mockConstruction(CameraXView.class)) {
+            PluginCall firstStart = new PluginCall(handler, "CameraPreview", "start-1", "start", new JSObject().put("toBack", false));
+            when(bridge.getSavedCall("start-1")).thenReturn(firstStart);
+            plugin.start(firstStart);
+
+            PluginCall forcedStart = new PluginCall(
+                handler,
+                "CameraPreview",
+                "start-2",
+                "start",
+                new JSObject().put("toBack", false).put("force", true)
+            );
+            when(bridge.getSavedCall("start-2")).thenReturn(forcedStart);
+            plugin.start(forcedStart);
+
+            verify(views.constructed().get(0)).stopSession();
+            verify(handler, times(1)).sendResponseMessage(eq(firstStart), isNull(), notNull());
+            verify(handler, never()).sendResponseMessage(eq(forcedStart), any(), any());
+
+            plugin.onCameraStarted(640, 480, 0, 0);
+            verify(handler, times(1)).sendResponseMessage(eq(forcedStart), notNull(), isNull());
+            verify(handler, times(1)).sendResponseMessage(eq(firstStart), any(), any());
+        }
+    }
+
+    @Test
+    public void stopRejectsStartQueuedBehindDeferredStopInsteadOfReplayingIt() {
+        Bridge bridge = mock(Bridge.class);
+        CameraPreview plugin = newPlugin(bridge);
+        MessageHandler handler = mock(MessageHandler.class);
+
+        try (var views = mockConstruction(CameraXView.class)) {
+            PluginCall firstStart = new PluginCall(handler, "CameraPreview", "start-1", "start", new JSObject().put("toBack", false));
+            when(bridge.getSavedCall("start-1")).thenReturn(firstStart);
+            plugin.start(firstStart);
+            CameraXView oldView = views.constructed().get(0);
+            // A capture keeps teardown deferred, so stop() keeps the reference and later starts queue.
+            when(oldView.isStopDeferred()).thenReturn(true);
+            when(oldView.isStopping()).thenReturn(true);
+
+            plugin.stop(new PluginCall(handler, "CameraPreview", "stop-1", "stop", new JSObject()));
+
+            PluginCall queuedStart = new PluginCall(handler, "CameraPreview", "start-2", "start", new JSObject().put("toBack", false));
+            plugin.start(queuedStart);
+            verify(handler, never()).sendResponseMessage(eq(queuedStart), any(), any());
+
+            plugin.stop(new PluginCall(handler, "CameraPreview", "stop-2", "stop", new JSObject().put("force", true)));
+            verify(handler, times(1)).sendResponseMessage(eq(queuedStart), isNull(), notNull());
+
+            // Old view finishes tearing down: nothing is replayed and no new camera view is created.
+            plugin.onCameraStopped(oldView);
+            org.junit.Assert.assertEquals(1, views.constructed().size());
+            verify(handler, times(1)).sendResponseMessage(eq(queuedStart), any(), any());
+        }
+    }
 }
