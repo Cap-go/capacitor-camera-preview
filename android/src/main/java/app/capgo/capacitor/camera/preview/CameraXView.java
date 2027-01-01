@@ -4167,6 +4167,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
     }
 
     private static final String REBIND_STOPPED_MESSAGE = "Camera session stopped before camera rebind completed";
+    static final String FRAME_RATE_STOPPED_MESSAGE = "Camera session stopped before the video frame rate could be changed";
 
     private void rejectPendingFrameRateBindOnStop() {
         completePendingFrameRateBindError(REBIND_STOPPED_MESSAGE);
@@ -4257,6 +4258,12 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         mainExecutor.execute(() -> {
             Integer previousFrameRate = configuredVideoFrameRate;
             Range<Integer> previousRange = configuredVideoFrameRateRange;
+            // A pending stop was already resolved by the plugin, so reject before the same-rate
+            // shortcut or any state change; a not-yet-started session still stores the rate.
+            if (isStopping()) {
+                onError.accept(FRAME_RATE_STOPPED_MESSAGE);
+                return;
+            }
             try {
                 if (currentRecording != null) {
                     throw new Exception("Cannot change video frame rate while recording");

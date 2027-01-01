@@ -7,6 +7,9 @@ import static org.mockito.Mockito.mock;
 import static org.robolectric.util.ReflectionHelpers.getField;
 import static org.robolectric.util.ReflectionHelpers.setField;
 
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraManager;
+import android.util.Range;
 import androidx.camera.core.ImageCapture;
 import androidx.camera.lifecycle.ProcessCameraProvider;
 import app.capgo.capacitor.camera.preview.model.CameraSessionConfiguration;
@@ -21,7 +24,9 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowCameraCharacteristics;
 
 /**
  * Stop ordering for recording starts: a stop that the plugin already resolved must reject posted or
@@ -145,5 +150,63 @@ public class RecordingStopOrderingTest {
         pending.completeError("simulated failure");
         assertFalse(config.isMirrorFrontCamera());
         assertEquals(List.of("rejected: simulated failure"), events);
+    }
+
+    private static final String FPS_STOPPED = "rejected: " + CameraXView.FRAME_RATE_STOPPED_MESSAGE;
+
+    /** Advertises 30 and 60 FPS for the active camera and configures 30 FPS as the current rate. */
+    private void configureFrameRates() {
+        CameraManager manager = RuntimeEnvironment.getApplication().getSystemService(CameraManager.class);
+        CameraCharacteristics characteristics = ShadowCameraCharacteristics.newCameraCharacteristics();
+        Range<Integer> thirty = new Range<>(30, 30);
+        Shadows.shadowOf(characteristics).set(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES, new Range[] {
+            thirty,
+            new Range<>(60, 60)
+        });
+        Shadows.shadowOf(manager).addCamera("0", characteristics);
+        setField(view, "currentLogicalDeviceId", "0");
+        setField(view, "configuredVideoFrameRate", 30);
+        setField(view, "configuredVideoFrameRateRange", thirty);
+    }
+
+    private void requestFrameRate(int frameRate) {
+        view.setVideoFrameRate(frameRate, () -> events.add("resolved"), (error) -> events.add("rejected: " + error));
+    }
+
+    @Test
+    public void activeMatchingFrameRateResolvesWithoutRebind() {
+        configureFrameRates();
+        requestFrameRate(30);
+        main.remove().run();
+        assertEquals(List.of("resolved"), events);
+        assertTrue(main.isEmpty());
+    }
+
+    @Test
+    public void deferredStopRejectsMatchingFrameRate() {
+        configureFrameRates();
+        view.captureSample(85, false);
+        view.stopSession();
+        assertTrue(view.isStopDeferred());
+        assertTrue(view.isRunning());
+        requestFrameRate(30);
+        while (!main.isEmpty()) {
+            main.remove().run();
+        }
+        assertEquals(List.of(FPS_STOPPED), events);
+    }
+
+    @Test
+    public void deferredStopRejectsChangedFrameRateAndKeepsConfig() {
+        configureFrameRates();
+        view.captureSample(85, false);
+        view.stopSession();
+        assertTrue(view.isStopDeferred());
+        requestFrameRate(60);
+        while (!main.isEmpty()) {
+            main.remove().run();
+        }
+        assertEquals(List.of(FPS_STOPPED), events);
+        assertEquals(Integer.valueOf(30), getField(view, "configuredVideoFrameRate"));
     }
 }
