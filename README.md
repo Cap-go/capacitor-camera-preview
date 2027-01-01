@@ -475,20 +475,28 @@ If you only need one isolated capability from this plugin without the full featu
 
 ## GPU-to-Canvas Camera Mode (NativeSurface Mode A)
 
-Install `@capgo/capacitor-native-surface` directly in your app so Capacitor discovers the native plugin. If you use `includePlugins`, include both packages. Apps using only the standard camera API can skip this step.
+Turn it on in your Capacitor config, then sync. Nothing else to install or edit: the sync hook adds the native code on iOS and Android. Apps using only the standard camera API leave it off and ship no extra code.
+
+```ts
+import type { CapacitorConfig } from '@capacitor/cli';
+import type { CameraPreviewConfig } from '@capgo/camera-preview';
+
+const config: CapacitorConfig = {
+  plugins: {
+    CameraPreview: {
+      nativeSurface: true,
+    } satisfies CameraPreviewConfig,
+  },
+};
+
+export default config;
+```
 
 ```sh
-bun add @capgo/capacitor-native-surface@^9
 bunx cap sync
 ```
 
-**CocoaPods** ships the standard camera API by default. To use `CameraPreviewSurface`, add this line inside the app target in `ios/App/Podfile`, outside the generated `capacitor_pods` function.
-
-```ruby
-pod 'CapgoCameraPreview/NativeSurface', :path => '../../node_modules/@capgo/camera-preview'
-```
-
-Run `bunx cap sync ios` again. The generated `capacitor_pods` function should include `pod 'CapgoCapacitorNativeSurface', :path => '../../node_modules/@capgo/capacitor-native-surface'` from the direct install above. If you manage pods manually, add that local pod to the same target. Swift Package Manager needs no Podfile changes.
+Upgrading from an earlier setup: set `nativeSurface: true` before you sync, and remove `@capgo/capacitor-native-surface` from your app's `package.json` unless your app uses it directly.
 
 By default the canvas can restart after stopping. Opting into `useWorker: true` requires a new canvas and surface for each start.
 

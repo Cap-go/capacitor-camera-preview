@@ -12,6 +12,13 @@ export interface CameraPreviewConfig {
    * @default false
    */
   iosCallKit?: boolean;
+  /**
+   * Compile in the GPU-to-canvas camera (`CameraPreviewSurface`, built on Native Surface).
+   * Disabled by default. Run `bunx cap sync` and rebuild the native app after changing it.
+   * Nothing else to install: the sync hook adds the native code on iOS and Android.
+   * @default false
+   */
+  nativeSurface?: boolean;
 }
 
 export type CameraPosition = 'rear' | 'front';

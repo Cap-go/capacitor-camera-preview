@@ -20,7 +20,7 @@ Pod::Spec.new do |s|
 
   s.subspec 'NativeSurface' do |surface|
     surface.dependency 'CapgoCameraPreview/Core'
-    surface.dependency 'CapgoCapacitorNativeSurface'
+    surface.dependency 'CapgoCapacitorNativeSurface', '>= 9.1.0'
   end
 
   s.swift_version = '5.1'
