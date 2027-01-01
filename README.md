@@ -496,7 +496,7 @@ export default config;
 bunx cap sync
 ```
 
-Upgrading from an earlier setup: set `nativeSurface: true` before you sync, and remove `@capgo/capacitor-native-surface` from your app's `package.json`.
+Upgrading from an earlier setup: set `nativeSurface: true` before you sync, and remove `@capgo/capacitor-native-surface` from your app's `package.json` unless your app uses it directly.
 
 By default the canvas can restart after stopping. Opting into `useWorker: true` requires a new canvas and surface for each start.
 
