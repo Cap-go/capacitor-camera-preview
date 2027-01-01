@@ -85,6 +85,19 @@ public class RecordingStopOrderingTest {
     }
 
     @Test
+    public void startMirroredSessionThenMatchingRecordingDoesNotRebind() {
+        // #503: start({ mirrorFrontCamera: true }) then startRecordVideo with an omitted (inherited) or matching mirror.
+        config.setMirrorFrontCamera(true);
+        requestRecording(true);
+        main.remove().run();
+        assertEquals(1, main.size()); // only the posted start, no bind
+        main.remove().run();
+        assertTrue(main.isEmpty());
+        assertEquals(List.of("recorder called", "resolved"), events);
+        assertTrue(config.isMirrorFrontCamera());
+    }
+
+    @Test
     public void deferredStopRejectsPostedStartWithCurrentMirror() {
         view.captureSample(85, false);
         requestRecording(false);
