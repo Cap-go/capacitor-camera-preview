@@ -380,6 +380,17 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         }
     }
 
+    /**
+     * True only while the session is running and no stop has been requested. A deferred stop keeps
+     * {@code isRunning} true until in-flight operations finish, but the plugin already resolved the
+     * stop call, so new or posted work must be rejected as soon as the stop is pending.
+     */
+    private boolean isSessionActive() {
+        synchronized (operationLock) {
+            return isRunning && !stopPending;
+        }
+    }
+
     public CameraXView(Context context, WebView webView) {
         this.context = context;
         this.webView = webView;
@@ -616,6 +627,9 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
             hasOps = activeOperations > 0;
         }
         if (hasOps) {
+            // The plugin resolves stop now, so settle queued rebinds (and roll back their config) instead
+            // of waiting for the outstanding operation to finish.
+            rejectPendingFrameRateBindOnStop();
             // Detach preview so UI can close
             if (!previewDetachedOnDeferredStop) {
                 mainExecutor.execute(() -> {
@@ -4102,15 +4116,23 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                 }
                 if (sessionConfig.isMirrorFrontCamera() == mirrorFrontCamera) {
                     if (pendingRebindCallbacks.hasPending()) {
-                        pendingRebindCallbacks.enqueueWhileRunning(onSuccess, onError, () -> isRunning, REBIND_STOPPED_MESSAGE);
+                        pendingRebindCallbacks.enqueueWhileRunning(onSuccess, onError, this::isSessionActive, REBIND_STOPPED_MESSAGE);
                         return;
                     }
                     onSuccess.run();
                     return;
                 }
-                final boolean previousMirror = sessionConfig.isMirrorFrontCamera();
-                sessionConfig.setMirrorFrontCamera(mirrorFrontCamera);
-                if (sessionConfig.isVideoModeEnabled() && isRunning && cameraProvider != null) {
+                final CameraSessionConfiguration config = sessionConfig;
+                final boolean previousMirror = config.isMirrorFrontCamera();
+                // Check and write under the stop lock so a stopped or stopping session never keeps an
+                // override that was rejected; pause and screen-off reuse this config on resume.
+                synchronized (operationLock) {
+                    if (!isRunning || stopPending) {
+                        throw new Exception(RecordingStartGuards.SESSION_STOPPED_MESSAGE);
+                    }
+                    config.setMirrorFrontCamera(mirrorFrontCamera);
+                }
+                if (config.isVideoModeEnabled() && cameraProvider != null) {
                     // Roll back on failure so a retry with the same value rebinds instead of skipping it.
                     java.util.function.Consumer<String> rollbackAndError = (message) -> {
                         if (sessionConfig != null && sessionConfig.isMirrorFrontCamera() == mirrorFrontCamera) {
@@ -4118,10 +4140,24 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                         }
                         onError.accept(message);
                     };
-                    if (pendingRebindCallbacks.enqueueWhileRunning(onSuccess, rollbackAndError, () -> isRunning, REBIND_STOPPED_MESSAGE)) {
+                    if (
+                        pendingRebindCallbacks.enqueueWhileRunning(
+                            onSuccess,
+                            rollbackAndError,
+                            this::isSessionActive,
+                            REBIND_STOPPED_MESSAGE
+                        )
+                    ) {
                         bindCameraUseCases();
                     }
                     return;
+                }
+                if (!isSessionActive()) {
+                    // A stop raced the write; restore the previous value before rejecting.
+                    if (config.isMirrorFrontCamera() == mirrorFrontCamera) {
+                        config.setMirrorFrontCamera(previousMirror);
+                    }
+                    throw new Exception(RecordingStartGuards.SESSION_STOPPED_MESSAGE);
                 }
                 onSuccess.run();
             } catch (Exception e) {
@@ -4254,7 +4290,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                     java.util.Objects.equals(configuredVideoFrameRateRange, advertisedRange);
                 if (sameConfiguredRate && isRunning && cameraProvider != null) {
                     if (pendingRebindCallbacks.hasPending()) {
-                        pendingRebindCallbacks.enqueueWhileRunning(settleIfCurrent, onError, () -> isRunning, REBIND_STOPPED_MESSAGE);
+                        pendingRebindCallbacks.enqueueWhileRunning(settleIfCurrent, onError, this::isSessionActive, REBIND_STOPPED_MESSAGE);
                         return;
                     }
                     onSuccess.run();
@@ -4271,7 +4307,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                             configuredVideoFrameRateRange = previousRange;
                             onError.accept(message);
                         },
-                        () -> isRunning,
+                        this::isSessionActive,
                         REBIND_STOPPED_MESSAGE
                     );
                     if (stillRunning) {
@@ -5772,8 +5808,8 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         Runnable startRecording = new Runnable() {
             @Override
             public void run() {
-                if (!isRunning) {
-                    onError.accept("Camera session stopped before recording could start");
+                if (!isSessionActive()) {
+                    onError.accept(RecordingStartGuards.SESSION_STOPPED_MESSAGE);
                     return;
                 }
                 if (!isSessionMirrorReadyForRecording(requestedMirror)) {
@@ -5792,10 +5828,10 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                         pendingRebindCallbacks,
                         this,
                         onError,
-                        () -> isRunning
+                        CameraXView.this::isSessionActive
                     )
                 ) {
-                    if (!isRunning) {
+                    if (!isSessionActive()) {
                         return;
                     }
                     pendingViewportRebind = true;
@@ -5812,6 +5848,10 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         };
 
         Runnable afterMirrorConfigured = () -> {
+            if (!isSessionActive()) {
+                onError.accept(RecordingStartGuards.SESSION_STOPPED_MESSAGE);
+                return;
+            }
             if (!isSessionMirrorReadyForRecording(requestedMirror)) {
                 onError.accept("Camera mirror configuration changed before recording could start");
                 return;
