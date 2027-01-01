@@ -204,7 +204,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
     private Size currentPreviewResolution = null;
     private volatile boolean viewportCropEnabled = false;
     private volatile boolean pendingViewportRebind = false;
-    // True while bindCameraUseCases() has replaced the use cases but deferred binding them.
+    // True while bindCameraUseCases() deferred a rebind, so the use cases for the new config are not bound yet.
     private volatile boolean videoCaptureBindDeferred = false;
     private volatile Size viewportBoundSize = null;
     private View.OnLayoutChangeListener viewportRebindListener = null;
@@ -4108,9 +4108,17 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                     onSuccess.run();
                     return;
                 }
+                final boolean previousMirror = sessionConfig.isMirrorFrontCamera();
                 sessionConfig.setMirrorFrontCamera(mirrorFrontCamera);
                 if (sessionConfig.isVideoModeEnabled() && isRunning && cameraProvider != null) {
-                    if (pendingRebindCallbacks.enqueueWhileRunning(onSuccess, onError, () -> isRunning, REBIND_STOPPED_MESSAGE)) {
+                    // Roll back on failure so a retry with the same value rebinds instead of skipping it.
+                    java.util.function.Consumer<String> rollbackAndError = (message) -> {
+                        if (sessionConfig != null && sessionConfig.isMirrorFrontCamera() == mirrorFrontCamera) {
+                            sessionConfig.setMirrorFrontCamera(previousMirror);
+                        }
+                        onError.accept(message);
+                    };
+                    if (pendingRebindCallbacks.enqueueWhileRunning(onSuccess, rollbackAndError, () -> isRunning, REBIND_STOPPED_MESSAGE)) {
                         bindCameraUseCases();
                     }
                     return;
@@ -5776,8 +5784,8 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                     onError.accept("Camera frame rate configuration changed before recording could start");
                     return;
                 }
-                // A deferred rebind replaced videoCapture without binding it. Wait for the bind so the
-                // call only resolves once recording runs on a bound VideoCapture.
+                // A rebind for the new config was deferred, so videoCapture does not match it yet. Wait for
+                // the bind so the call only resolves once recording runs on the rebound VideoCapture.
                 if (
                     RecordingStartGuards.deferUntilVideoCaptureBound(
                         videoCaptureBindDeferred,

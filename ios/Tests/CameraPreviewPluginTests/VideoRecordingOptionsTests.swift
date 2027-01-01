@@ -70,4 +70,13 @@ final class VideoRecordingOptionsTests: XCTestCase {
             VideoRecordingOptions.resolveMirrorFrontCamera(from: true, isKeyPresent: true, sessionMirrorFrontCamera: false)
         )
     }
+
+    func testResolveMirrorFrontCameraUsesSessionWhenNullOnRecord() {
+        XCTAssertTrue(
+            VideoRecordingOptions.resolveMirrorFrontCamera(from: NSNull(), isKeyPresent: true, sessionMirrorFrontCamera: true)
+        )
+        XCTAssertFalse(
+            VideoRecordingOptions.resolveMirrorFrontCamera(from: NSNull(), isKeyPresent: true, sessionMirrorFrontCamera: false)
+        )
+    }
 }
