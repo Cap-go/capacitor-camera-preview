@@ -200,17 +200,18 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         new ConcurrentHashMap<>();
     private static final Object enumeratedDeviceCacheLock = new Object();
     private static volatile boolean enumeratedDeviceCacheRefreshInProgress = false;
-    private boolean isRunning = false;
+    private volatile boolean isRunning = false;
     private Size currentPreviewResolution = null;
     private volatile boolean viewportCropEnabled = false;
     private volatile boolean pendingViewportRebind = false;
+    // True while bindCameraUseCases() deferred a rebind, so the use cases for the new config are not bound yet.
+    private volatile boolean videoCaptureBindDeferred = false;
     private volatile Size viewportBoundSize = null;
     private View.OnLayoutChangeListener viewportRebindListener = null;
     private ListenableFuture<FocusMeteringResult> currentFocusFuture = null; // Track current focus operation
     private Integer configuredVideoFrameRate = null;
     private Range<Integer> configuredVideoFrameRateRange = null;
-    private Runnable pendingFrameRateBindSuccess;
-    private java.util.function.Consumer<String> pendingFrameRateBindError;
+    private final DeferredBindCallbacks pendingRebindCallbacks = new DeferredBindCallbacks();
     private String currentExposureMode = "CONTINUOUS"; // Default behavior
     private String currentWhiteBalanceMode = "CONTINUOUS"; // Default behavior
     // Capture/stop coordination
@@ -376,6 +377,17 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
     public boolean isStopping() {
         synchronized (operationLock) {
             return stopPending;
+        }
+    }
+
+    /**
+     * True only while the session is running and no stop has been requested. A deferred stop keeps
+     * {@code isRunning} true until in-flight operations finish, but the plugin already resolved the
+     * stop call, so new or posted work must be rejected as soon as the stop is pending.
+     */
+    private boolean isSessionActive() {
+        synchronized (operationLock) {
+            return isRunning && !stopPending;
         }
     }
 
@@ -615,6 +627,9 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
             hasOps = activeOperations > 0;
         }
         if (hasOps) {
+            // The plugin resolves stop now, so settle queued rebinds (and roll back their config) instead
+            // of waiting for the outstanding operation to finish.
+            rejectPendingFrameRateBindOnStop();
             // Detach preview so UI can close
             if (!previewDetachedOnDeferredStop) {
                 mainExecutor.execute(() -> {
@@ -646,6 +661,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         rejectPendingFrameRateBindOnStop();
         viewportCropEnabled = false;
         pendingViewportRebind = false;
+        videoCaptureBindDeferred = false;
         viewportBoundSize = null;
         currentDeviceId = null;
         currentPhysicalDeviceId = null;
@@ -1086,6 +1102,10 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
     private void bindCameraUseCases() {
         if (cameraProvider == null) return;
         mainExecutor.execute(() -> {
+            // Stop can run after enqueue. The initial bind also runs before isRunning becomes true.
+            if (isStopping() || lifecycleRegistry.getCurrentState() == Lifecycle.State.DESTROYED) {
+                return;
+            }
             boolean acquiredRebindGuard = false;
             try {
                 if (previewView != null && (previewView.getWidth() <= 0 || previewView.getHeight() <= 0) && !isRunning) {
@@ -1098,6 +1118,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                 synchronized (captureLock) {
                     if (shouldDeferViewportRebind()) {
                         pendingViewportRebind = true;
+                        videoCaptureBindDeferred = true;
                         return;
                     }
                     viewportRebindInFlight = true;
@@ -1243,6 +1264,7 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                     restoreExplicitRecorderAspectRatio();
                     bindConfiguredUseCasesWithRecorderFallback(bindingPlan, preview);
                 }
+                videoCaptureBindDeferred = false;
 
                 restoreCameraControlStateAfterRebind(exposureCompensationIndexToRestore);
 
@@ -4097,15 +4119,49 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                     throw new Exception("Cannot change mirror mode while recording is in progress");
                 }
                 if (sessionConfig.isMirrorFrontCamera() == mirrorFrontCamera) {
+                    if (pendingRebindCallbacks.hasPending()) {
+                        pendingRebindCallbacks.enqueueWhileRunning(onSuccess, onError, this::isSessionActive, REBIND_STOPPED_MESSAGE);
+                        return;
+                    }
                     onSuccess.run();
                     return;
                 }
-                sessionConfig.setMirrorFrontCamera(mirrorFrontCamera);
-                if (sessionConfig.isVideoModeEnabled() && isRunning && cameraProvider != null) {
-                    pendingFrameRateBindSuccess = onSuccess;
-                    pendingFrameRateBindError = onError;
-                    bindCameraUseCases();
+                final CameraSessionConfiguration config = sessionConfig;
+                final boolean previousMirror = config.isMirrorFrontCamera();
+                // Check and write under the stop lock so a stopped or stopping session never keeps an
+                // override that was rejected; pause and screen-off reuse this config on resume.
+                synchronized (operationLock) {
+                    if (!isRunning || stopPending) {
+                        throw new Exception(RecordingStartGuards.SESSION_STOPPED_MESSAGE);
+                    }
+                    config.setMirrorFrontCamera(mirrorFrontCamera);
+                }
+                if (config.isVideoModeEnabled() && cameraProvider != null) {
+                    // Roll back on failure so a retry with the same value rebinds instead of skipping it.
+                    java.util.function.Consumer<String> rollbackAndError = (message) -> {
+                        if (sessionConfig != null && sessionConfig.isMirrorFrontCamera() == mirrorFrontCamera) {
+                            sessionConfig.setMirrorFrontCamera(previousMirror);
+                        }
+                        onError.accept(message);
+                    };
+                    if (
+                        pendingRebindCallbacks.enqueueWhileRunning(
+                            onSuccess,
+                            rollbackAndError,
+                            this::isSessionActive,
+                            REBIND_STOPPED_MESSAGE
+                        )
+                    ) {
+                        bindCameraUseCases();
+                    }
                     return;
+                }
+                if (!isSessionActive()) {
+                    // A stop raced the write; restore the previous value before rejecting.
+                    if (config.isMirrorFrontCamera() == mirrorFrontCamera) {
+                        config.setMirrorFrontCamera(previousMirror);
+                    }
+                    throw new Exception(RecordingStartGuards.SESSION_STOPPED_MESSAGE);
                 }
                 onSuccess.run();
             } catch (Exception e) {
@@ -4114,28 +4170,19 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         });
     }
 
+    private static final String REBIND_STOPPED_MESSAGE = "Camera session stopped before camera rebind completed";
+    static final String FRAME_RATE_STOPPED_MESSAGE = "Camera session stopped before the video frame rate could be changed";
+
     private void rejectPendingFrameRateBindOnStop() {
-        completePendingFrameRateBindError("Camera session stopped before camera rebind completed");
+        completePendingFrameRateBindError(REBIND_STOPPED_MESSAGE);
     }
 
     private void completePendingFrameRateBindSuccess() {
-        if (pendingFrameRateBindSuccess == null) {
-            return;
-        }
-        Runnable callback = pendingFrameRateBindSuccess;
-        pendingFrameRateBindSuccess = null;
-        pendingFrameRateBindError = null;
-        callback.run();
+        pendingRebindCallbacks.completeSuccess();
     }
 
     private void completePendingFrameRateBindError(String message) {
-        if (pendingFrameRateBindError == null) {
-            return;
-        }
-        java.util.function.Consumer<String> callback = pendingFrameRateBindError;
-        pendingFrameRateBindSuccess = null;
-        pendingFrameRateBindError = null;
-        callback.accept(message);
+        pendingRebindCallbacks.completeError(message);
     }
 
     @OptIn(markerClass = ExperimentalCamera2Interop.class)
@@ -4215,6 +4262,12 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         mainExecutor.execute(() -> {
             Integer previousFrameRate = configuredVideoFrameRate;
             Range<Integer> previousRange = configuredVideoFrameRateRange;
+            // A pending stop was already resolved by the plugin, so reject before the same-rate
+            // shortcut or any state change; a not-yet-started session still stores the rate.
+            if (isStopping()) {
+                onError.accept(FRAME_RATE_STOPPED_MESSAGE);
+                return;
+            }
             try {
                 if (currentRecording != null) {
                     throw new Exception("Cannot change video frame rate while recording");
@@ -4233,16 +4286,44 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
                     throw new Exception("Unsupported frame rate " + frameRate + " for the active camera");
                 }
 
+                // A later setVideoFrameRate can replace this request while a deferred rebind is pending.
+                // Only report success if this request's rate is still the configured one after the bind.
+                Runnable settleIfCurrent = () -> {
+                    if (!RecordingStartGuards.frameRateMatches(configuredVideoFrameRate, frameRate)) {
+                        onError.accept("Video frame rate request was superseded before the camera rebind completed");
+                        return;
+                    }
+                    onSuccess.run();
+                };
+
+                boolean sameConfiguredRate =
+                    java.util.Objects.equals(configuredVideoFrameRate, frameRate) &&
+                    java.util.Objects.equals(configuredVideoFrameRateRange, advertisedRange);
+                if (sameConfiguredRate && isRunning && cameraProvider != null) {
+                    if (pendingRebindCallbacks.hasPending()) {
+                        pendingRebindCallbacks.enqueueWhileRunning(settleIfCurrent, onError, this::isSessionActive, REBIND_STOPPED_MESSAGE);
+                        return;
+                    }
+                    onSuccess.run();
+                    return;
+                }
+
                 configuredVideoFrameRate = frameRate;
                 configuredVideoFrameRateRange = advertisedRange;
                 if (isRunning && cameraProvider != null) {
-                    pendingFrameRateBindSuccess = onSuccess;
-                    pendingFrameRateBindError = (message) -> {
-                        configuredVideoFrameRate = previousFrameRate;
-                        configuredVideoFrameRateRange = previousRange;
-                        onError.accept(message);
-                    };
-                    bindCameraUseCases();
+                    boolean stillRunning = pendingRebindCallbacks.enqueueWhileRunning(
+                        settleIfCurrent,
+                        (message) -> {
+                            configuredVideoFrameRate = previousFrameRate;
+                            configuredVideoFrameRateRange = previousRange;
+                            onError.accept(message);
+                        },
+                        this::isSessionActive,
+                        REBIND_STOPPED_MESSAGE
+                    );
+                    if (stillRunning) {
+                        bindCameraUseCases();
+                    }
                     return;
                 }
                 onSuccess.run();
@@ -5732,24 +5813,76 @@ public class CameraXView implements LifecycleOwner, LifecycleObserver {
         Runnable onSuccess,
         java.util.function.Consumer<String> onError
     ) {
-        Runnable startRecording = () -> {
-            try {
-                startRecordVideo(maxDurationMillis, maxFileSize);
-                onSuccess.run();
-            } catch (Exception e) {
-                onError.accept(e.getMessage());
+        final boolean requestedMirror = mirrorFrontCamera;
+        final Integer requestedFrameRate = frameRate;
+
+        Runnable startRecording = new Runnable() {
+            @Override
+            public void run() {
+                if (!isSessionActive()) {
+                    onError.accept(RecordingStartGuards.SESSION_STOPPED_MESSAGE);
+                    return;
+                }
+                if (!isSessionMirrorReadyForRecording(requestedMirror)) {
+                    onError.accept("Camera mirror configuration changed before recording could start");
+                    return;
+                }
+                if (requestedFrameRate != null && !isConfiguredFrameRateReadyForRecording(requestedFrameRate)) {
+                    onError.accept("Camera frame rate configuration changed before recording could start");
+                    return;
+                }
+                // A rebind for the new config was deferred, so videoCapture does not match it yet. Wait for
+                // the bind so the call only resolves once recording runs on the rebound VideoCapture.
+                if (
+                    RecordingStartGuards.deferUntilVideoCaptureBound(
+                        videoCaptureBindDeferred,
+                        pendingRebindCallbacks,
+                        this,
+                        onError,
+                        CameraXView.this::isSessionActive
+                    )
+                ) {
+                    if (!isSessionActive()) {
+                        return;
+                    }
+                    pendingViewportRebind = true;
+                    maybePerformPendingViewportRebind();
+                    return;
+                }
+                try {
+                    startRecordVideo(maxDurationMillis, maxFileSize);
+                    onSuccess.run();
+                } catch (Exception e) {
+                    onError.accept(e.getMessage());
+                }
             }
         };
 
         Runnable afterMirrorConfigured = () -> {
-            if (frameRate == null) {
+            if (!isSessionActive()) {
+                onError.accept(RecordingStartGuards.SESSION_STOPPED_MESSAGE);
+                return;
+            }
+            if (!isSessionMirrorReadyForRecording(requestedMirror)) {
+                onError.accept("Camera mirror configuration changed before recording could start");
+                return;
+            }
+            if (requestedFrameRate == null) {
                 mainExecutor.execute(startRecording);
                 return;
             }
-            setVideoFrameRate(frameRate, startRecording, onError);
+            setVideoFrameRate(requestedFrameRate, startRecording, onError);
         };
 
-        applyMirrorFrontCamera(mirrorFrontCamera, afterMirrorConfigured, onError);
+        applyMirrorFrontCamera(requestedMirror, afterMirrorConfigured, onError);
+    }
+
+    private boolean isSessionMirrorReadyForRecording(boolean requestedMirror) {
+        return sessionConfig != null && RecordingStartGuards.mirrorSessionMatches(sessionConfig.isMirrorFrontCamera(), requestedMirror);
+    }
+
+    private boolean isConfiguredFrameRateReadyForRecording(int requestedFrameRate) {
+        return RecordingStartGuards.frameRateMatches(configuredVideoFrameRate, requestedFrameRate);
     }
 
     /** @noinspection ResultOfMethodCallIgnored*/

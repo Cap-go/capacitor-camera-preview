@@ -467,9 +467,13 @@ export interface CameraPreviewOptions {
   /**
    * When `true` and the front camera is active, mirrors the recorded video file
    * so it matches the selfie-style preview (text and gestures are not reversed).
-   * Does not affect the live preview. Defaults to `false` to preserve existing behavior.
+   * Does not affect the live preview.
+   *
+   * In `start()`, defaults to `false` to preserve existing behavior.
+   * In `startRecordVideo()`, an omitted value inherits the value set by `start()`;
+   * pass `true` or `false` to override it for that recording. If neither call sets it, it is `false`.
    * @platform ios, android
-   * @default false
+   * @default false (inherited from `start()` when omitted in `startRecordVideo()`)
    * @since 8.10.0
    */
   mirrorFrontCamera?: boolean;

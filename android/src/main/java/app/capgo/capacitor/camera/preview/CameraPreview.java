@@ -130,6 +130,7 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
 
     private CameraSessionConfiguration lastSessionConfig;
     private Integer startVideoBitrate;
+    private boolean startMirrorFrontCamera;
 
     private static final String TAG = "CameraPreview CameraXView";
     private static final int DEFAULT_WEB_VIEW_BACKGROUND = Color.WHITE;
@@ -407,6 +408,9 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
         if (force && cameraXView != null) {
             try {
                 Log.d(TAG, "start: force=true, force stopping camera regardless of state");
+                // The replaced session's start() would otherwise never settle once this call takes
+                // over cameraStartCallbackId, so reject it first (late callbacks are ignored by id).
+                rejectPendingStartOnStop();
                 // Force stop the camera session no matter what state it's in
                 cameraXView.stopSession();
                 cameraXView = null;
@@ -853,6 +857,13 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
                 ((ViewGroup) rotationOverlay.getParent()).removeView(rotationOverlay);
                 rotationOverlay = null;
             }
+
+            // stop() resolves now and the stopped view skips its queued initial bind, so a start() that
+            // has not completed yet would never settle. Reject it here, exactly once.
+            rejectPendingStartOnStop();
+            // A start queued behind an earlier deferred stop was requested before this stop, so it must
+            // not replay when the old view finishes tearing down. Starts queued after this stop still replay.
+            rejectQueuedStartOnStop();
 
             if (cameraXView != null) {
                 cameraXView.stopSession();
@@ -1692,6 +1703,8 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
                 }
                 startVideoBitrate = VideoRecordingOptions.parseVideoBitrate(call.getData());
                 config.setVideoBitrate(startVideoBitrate);
+                startMirrorFrontCamera = VideoRecordingOptions.parseMirrorFrontCamera(call.getData(), false);
+                config.setMirrorFrontCamera(startMirrorFrontCamera);
                 setPendingStartBarcodeScanner(barcodeScannerOptions);
                 if (barcodeScannerOptions == null) {
                     clearActiveBarcodeScanner();
@@ -2407,6 +2420,11 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
                     new CameraXView.BarcodeScannerStartCallback() {
                         @Override
                         public void onStarted() {
+                            // stop() may already have rejected this start; a late callback must not
+                            // settle it twice or clobber a replacement start.
+                            if (!isActiveStartCall(call)) {
+                                return;
+                            }
                             markActiveBarcodeScanner(formats, detectionInterval);
                             resolveCameraStartCall(call, result);
                         }
@@ -2425,14 +2443,50 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
         restartBarcodeScannerAfterCameraResumeIfNeeded();
     }
 
+    private boolean isActiveStartCall(PluginCall call) {
+        return call != null && call.getCallbackId() != null && call.getCallbackId().equals(cameraStartCallbackId);
+    }
+
     private void resolveCameraStartCall(PluginCall call, JSObject result) {
+        if (!isActiveStartCall(call)) {
+            return;
+        }
         call.resolve(result);
         bridge.releaseCall(call);
         cameraStartCallbackId = null; // Prevent re-use
         resetPendingStartBarcodeScanner();
     }
 
+    static final String START_STOPPED_MESSAGE = "Camera session stopped before start completed";
+
+    private void rejectPendingStartOnStop() {
+        String callbackId = cameraStartCallbackId;
+        if (callbackId == null || callbackId.isEmpty()) {
+            return;
+        }
+        PluginCall pending = bridge.getSavedCall(callbackId);
+        if (pending == null) {
+            cameraStartCallbackId = null;
+            return;
+        }
+        rejectCameraStartCall(pending, START_STOPPED_MESSAGE);
+    }
+
+    private void rejectQueuedStartOnStop() {
+        PluginCall queued;
+        synchronized (pendingStartLock) {
+            queued = pendingStartCall;
+            pendingStartCall = null;
+        }
+        if (queued != null) {
+            queued.reject(START_STOPPED_MESSAGE);
+        }
+    }
+
     private void rejectCameraStartCall(PluginCall call, String message) {
+        if (!isActiveStartCall(call)) {
+            return;
+        }
         call.reject(message);
         bridge.releaseCall(call);
         cameraStartCallbackId = null;
@@ -3002,7 +3056,7 @@ public class CameraPreview extends Plugin implements CameraXView.CameraXViewList
             applyVideoBitrateFromCall(call);
             applyVideoStabilizationFromCall(call);
             Integer frameRate = call.getInt("frameRate");
-            boolean mirrorFrontCamera = Boolean.TRUE.equals(call.getBoolean("mirrorFrontCamera", false));
+            boolean mirrorFrontCamera = VideoRecordingOptions.resolveMirrorFrontCamera(startMirrorFrontCamera, call.getData());
             cameraXView.startRecordVideo(
                 getMaxDurationMillis(call),
                 getMaxFileSize(call),

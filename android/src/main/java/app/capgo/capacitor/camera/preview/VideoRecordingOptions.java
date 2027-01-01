@@ -50,4 +50,26 @@ public final class VideoRecordingOptions {
         Integer parsed = parseVideoBitrate(data);
         return parsed != null ? parsed : previewBitrate;
     }
+
+    /**
+     * Parses {@code mirrorFrontCamera} from plugin options for {@code start()}.
+     * Returns {@code defaultValue} when the key is omitted or null.
+     */
+    public static boolean parseMirrorFrontCamera(JSONObject data, boolean defaultValue) {
+        if (data == null || !data.has("mirrorFrontCamera") || data.isNull("mirrorFrontCamera")) {
+            return defaultValue;
+        }
+        return Boolean.TRUE.equals(data.optBoolean("mirrorFrontCamera"));
+    }
+
+    /**
+     * Mirroring for a single {@code startRecordVideo} call: an explicit per-call value when the key is present,
+     * otherwise the value configured at {@code start()}.
+     */
+    public static boolean resolveMirrorFrontCamera(boolean sessionMirrorFrontCamera, JSONObject data) {
+        if (data == null || !data.has("mirrorFrontCamera") || data.isNull("mirrorFrontCamera")) {
+            return sessionMirrorFrontCamera;
+        }
+        return Boolean.TRUE.equals(data.optBoolean("mirrorFrontCamera"));
+    }
 }
