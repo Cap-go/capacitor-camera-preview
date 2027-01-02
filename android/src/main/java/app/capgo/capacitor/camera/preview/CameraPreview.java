@@ -71,7 +71,7 @@ import org.json.JSONObject;
 )
 public class CameraPreview extends Plugin implements CameraXView.CameraXViewListener {
 
-    private final String pluginVersion = "9.2.0";
+    private final String pluginVersion = "9.2.1";
 
     @Override
     public void load() {
